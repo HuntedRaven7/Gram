@@ -63,4 +63,6 @@ jobs:
           path: |
             /tmp/gram-secureboot-signed.log
             /tmp/gram-secureboot-unknown.log
+            /tmp/gram-secureboot-signed-enroll.log
+            /tmp/gram-secureboot-unknown-enroll.log
           if-no-files-found: warn
