@@ -29,6 +29,16 @@
     },
     {
       "customType": "regex",
+      "description": "Ubuntu base image for the devcontainer toolchain",
+      "managerFilePatterns": ["/(^|/)\\.devcontainer/Dockerfile$/"],
+      "matchStrings": [
+        "FROM docker\\.io/library/ubuntu:[^@]+@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "depNameTemplate": "docker.io/library/ubuntu",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "Pinned zigzag release and commit in build.zig.zon",
       "managerFilePatterns": ["/(^|/)build\\.zig\\.zon$/"],
       "matchStrings": [

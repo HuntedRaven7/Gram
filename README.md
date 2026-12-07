@@ -8,6 +8,22 @@ Gram follows the install path in Mjolnir's Go installer and the wizard shape in 
 
 Zig 0.16.0 is pinned in `build.zig.zon`. Zigzag v0.1.7 is pinned by commit hash.
 
+For a one-command ISO build, use the devcontainer toolchain. It pins the Ubuntu
+base image by digest and verifies the Zig tarball against the checksum published
+by ziglang.org. The Zig version still comes from `build.zig.zon`, so Renovate's
+Zig bump is the only version change needed.
+
+Prerequisites: `just` and a running rootless Podman socket
+(`systemctl --user enable --now podman.socket`).
+
+```sh
+just build-iso
+```
+
+This builds `.devcontainer/Dockerfile`, mounts the repo at `/work`, and runs
+`scripts/build-iso.sh` against the host Podman socket. The ISO lands in
+`dist/`. The same Dockerfile backs the VS Code devcontainer in `.devcontainer`.
+
 ```sh
 zig build
 zig build test
