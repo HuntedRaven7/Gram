@@ -11,6 +11,7 @@ Read `AGENTS.md` first. This file points to the right document and check for the
 | Change WiFi or persistence | `src/execute.zig` | Full-install test if state partition behavior changes |
 | Change the ISO | `scripts/build-iso.sh`, `iso/gram-installer.service` | `scripts/vm-test.sh` in QEMU with OVMF |
 | Run a VM test | `scripts/vm-test.sh` | Serial log contains the installer service start |
+| Build an ISO in the pinned toolchain | `just build-iso` | `dist/gram-installer-amd64.iso` exists; uses `.devcontainer/Dockerfile` |
 | Run a full install | `scripts/vm-install-test.sh`, `scripts/check-boot-log.sh` | Install log and target boot log both pass; `tests/check-boot-log-fixtures.sh` proves the assertions catch bad logs |
 | Debug CI | `.github/workflows/ci.yml` | `zizmor .github/workflows`, then `gh run list --repo HuntedRaven7/Gram --limit 5` |
 | Lint shell | `scripts/*.sh` | `shellcheck` and `shfmt -i 2 -d` |
