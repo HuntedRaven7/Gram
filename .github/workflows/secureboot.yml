@@ -23,10 +23,10 @@ jobs:
         uses: $/.github/actions/build-iso
         with:
           ci-config: tests/ci-install.json
-      - name: Install QEMU, OVMF, swtpm, and guestfish
+      - name: Install QEMU, OVMF, and swtpm
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf swtpm libguestfs-tools python3
+          sudo apt-get install -y qemu-system-x86 ovmf swtpm python3
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm

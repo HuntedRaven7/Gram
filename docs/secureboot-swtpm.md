@@ -51,7 +51,9 @@ both cases timing out waiting for the device.
 
 Host tools: `qemu-system-x86_64`, `qemu-img`, `swtpm`, `sudo`, `losetup`, `blkid`,
 `mount`, `find`, `grep`, and an OVMF firmware package. Passwordless `sudo` is
-required for the ESP mounts. The workflow installs all of them.
+required for the ESP mounts. Missing host prerequisites fail the job; only
+missing image-side fixtures produce a SKIP, so a green run always means both
+cases actually ran. The workflow installs all of them.
 
 ## Status: blocked on the Mjolnir image repository
 

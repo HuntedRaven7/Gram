@@ -33,19 +33,25 @@ fail() {
 }
 
 for tool in qemu-system-x86_64 qemu-img "$swtpm_bin" sudo losetup blkid mount find grep; do
-  command -v "$tool" >/dev/null 2>&1 || blocked "missing tool: $tool"
+  command -v "$tool" >/dev/null 2>&1 || fail "missing tool: $tool"
 done
-sudo -n true 2>/dev/null || blocked "passwordless sudo is required to mount the case ESP"
+sudo -n true 2>/dev/null || fail "passwordless sudo is required to mount the case ESP"
 
-ovmf=""
-for candidate in /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE.secboot.fd; do
-  [ -f "$candidate" ] && {
-    ovmf="$candidate"
-    break
-  }
-done
-[ -n "$ovmf" ] || blocked "no OVMF_CODE firmware found on this host"
-[ -s "$disk" ] || blocked "missing installed disk: $disk (run scripts/vm-install-test.sh first)"
+ovmf="${OVMF_CODE:-}"
+if [ -z "$ovmf" ]; then
+  for candidate in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd \
+    /usr/share/OVMF/OVMF_CODE.secboot.fd \
+    /usr/share/edk2/ovmf/OVMF_CODE_4M.fd /usr/share/qemu/OVMF.fd; do
+    [ -f "$candidate" ] && {
+      ovmf="$candidate"
+      break
+    }
+  done
+fi
+# Firmware is a harness prerequisite, not a missing image-side fixture: a
+# missing OVMF must fail the job instead of silently skipping both cases.
+[ -n "$ovmf" ] || fail "no OVMF_CODE firmware found on this host"
+[ -s "$disk" ] || fail "missing installed disk: $disk (run scripts/vm-install-test.sh first)"
 for fixture in "$vars_enrolled" "$uki_signed" "$uki_unknown"; do
   [ -s "$fixture" ] || blocked "missing image-side fixture: $fixture"
 done
