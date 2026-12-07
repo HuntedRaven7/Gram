@@ -55,6 +55,7 @@ fi
 
 case_loops=()
 case_mounts=()
+# shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
   local pidfile mount loop
   for mount in "${case_mounts[@]:-}"; do
@@ -93,7 +94,8 @@ assert_absent() {
 # under EFI/Linux/bootc/, so overwrite every Linux UKI recursively and leave
 # one loader entry pointing at the first one.
 install_uki() {
-  local case_work="$1" uki="$2" raw="$case_work/disk.raw"
+  local case_work="$1" uki="$2"
+  local raw="$case_work/disk.raw"
   local loop part mount first="" count
   loop=$(sudo losetup -f --show -P "$raw") || fail "cannot attach $raw"
   case_loops+=("$loop")
