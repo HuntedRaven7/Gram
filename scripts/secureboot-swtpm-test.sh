@@ -39,7 +39,10 @@ sudo -n true 2>/dev/null || blocked "passwordless sudo is required to mount the 
 
 ovmf=""
 for candidate in /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE.secboot.fd; do
-  [ -f "$candidate" ] && { ovmf="$candidate"; break; }
+  [ -f "$candidate" ] && {
+    ovmf="$candidate"
+    break
+  }
 done
 [ -n "$ovmf" ] || blocked "no OVMF_CODE firmware found on this host"
 [ -s "$disk" ] || blocked "missing installed disk: $disk (run scripts/vm-install-test.sh first)"
@@ -102,7 +105,10 @@ install_uki() {
   part=""
   for p in "${loop}"p*; do
     [ -b "$p" ] || continue
-    [ "$(sudo blkid -o value -s TYPE "$p" 2>/dev/null || true)" = "vfat" ] && { part="$p"; break; }
+    [ "$(sudo blkid -o value -s TYPE "$p" 2>/dev/null || true)" = "vfat" ] && {
+      part="$p"
+      break
+    }
   done
   [ -n "$part" ] || fail "no ESP partition on $raw"
   mount="$case_work/esp"
@@ -118,7 +124,7 @@ install_uki() {
   [ -n "$first" ] || fail "case ESP has no Linux UKI to replace"
 
   sudo rm -f "$mount/loader/entries"/*.conf
-  printf 'title Gram fixture\nefi %s\n' "$first" | \
+  printf 'title Gram fixture\nefi %s\n' "$first" |
     sudo tee "$mount/loader/entries/99-gram-fixture.conf" >/dev/null
   count=$(sudo find "$mount/EFI/Linux" -type f -name '*.efi' | wc -l)
   [ "$count" -ge 1 ] || fail "case ESP has no UKIs after installing $uki"
@@ -139,7 +145,10 @@ start_swtpm() {
     --tpm2 --daemon
   local ready=0
   for _ in $(seq 1 50); do
-    [ -S "$tpm_dir/swtpm-sock" ] && { ready=1; break; }
+    [ -S "$tpm_dir/swtpm-sock" ] && {
+      ready=1
+      break
+    }
     sleep 0.1
   done
   [ "$ready" -eq 1 ] || fail "swtpm socket did not appear in $tpm_dir"
@@ -156,7 +165,7 @@ boot_until() {
     smbios=(-smbios "type=11,value=io.systemd.credential:mjolnir.enroll=1")
   fi
 
-  : > "$log"
+  : >"$log"
   qemu-system-x86_64 "${kvm[@]}" \
     -m 4096 -smp 2 -nographic \
     -drive "if=pflash,format=raw,unit=0,file=$ovmf,readonly=on" \
@@ -171,7 +180,10 @@ boot_until() {
   pid=$!
 
   for _ in $(seq 1 $((boot_timeout * 2))); do
-    grep -aqF "$needle" "$log" && { ok=1; break; }
+    grep -aqF "$needle" "$log" && {
+      ok=1
+      break
+    }
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.5
   done
@@ -186,7 +198,7 @@ run_case() {
 
   rm -rf "$case_work"
   mkdir -p "$case_work"
-  qemu-img convert -f qcow2 -O raw "$disk" "$case_work/disk.raw" || \
+  qemu-img convert -f qcow2 -O raw "$disk" "$case_work/disk.raw" ||
     fail "cannot convert $disk for $case"
   cp "$vars_enrolled" "$case_work/vars.fd"
   start_swtpm "$case_work/tpm"
