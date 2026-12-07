@@ -32,7 +32,7 @@ fail() {
   exit 1
 }
 
-for tool in qemu-system-x86_64 qemu-img "$swtpm_bin" sudo losetup blkid mount find grep; do
+for tool in qemu-system-x86_64 qemu-img "$swtpm_bin" sudo losetup blkid mount find grep podman python3 systemd-repart; do
   command -v "$tool" >/dev/null 2>&1 || fail "missing tool: $tool"
 done
 sudo -n true 2>/dev/null || fail "passwordless sudo is required to mount the case ESP"
@@ -141,6 +141,33 @@ install_uki() {
   case_loops=("${case_loops[@]/$loop/}")
 }
 
+# Guest repart runs after switch-root, too late for the initramfs cryptsetup
+# that needs MjolnirState. Create the empty-key LUKS2 partition on the host
+# from the image's own repart.d definition, as Mjolnir's boot harness does.
+provision_state() {
+  local case_work="$1"
+  local raw="$case_work/disk.raw" defs="$case_work/repart-state"
+  local image cid loop
+  image=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"])' \
+    "$root/tests/ci-install.json") || fail "cannot read image from tests/ci-install.json"
+  mkdir -p "$defs"
+  podman pull "$image" >/dev/null || fail "cannot pull $image"
+  cid=$(podman create --name "gram-sb-src-${case_work##*/}" "$image" true) ||
+    fail "cannot create a container from $image"
+  if ! podman cp "$cid:/usr/lib/repart.d/20-mjolnir-state.conf" "$defs/"; then
+    podman rm -f "$cid" >/dev/null || true
+    fail "cannot copy the image's MjolnirState definition"
+  fi
+  podman rm -f "$cid" >/dev/null || true
+
+  loop=$(sudo losetup -f --show -P "$raw") || fail "cannot attach $raw for repart"
+  if ! sudo systemd-repart --definitions="$defs" --dry-run=no --discard=no "$loop"; then
+    sudo losetup -d "$loop" 2>/dev/null || true
+    fail "systemd-repart could not provision MjolnirState"
+  fi
+  sudo losetup -d "$loop" || fail "cannot detach $loop after repart"
+}
+
 start_swtpm() {
   local tpm_dir="$1"
   mkdir -p "$tpm_dir"
@@ -206,6 +233,7 @@ run_case() {
   mkdir -p "$case_work"
   qemu-img convert -f qcow2 -O raw "$disk" "$case_work/disk.raw" ||
     fail "cannot convert $disk for $case"
+  provision_state "$case_work"
   cp "$vars_enrolled" "$case_work/vars.fd"
   start_swtpm "$case_work/tpm"
 

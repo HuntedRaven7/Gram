@@ -45,12 +45,16 @@ Env overrides: `DISK`, `OVMF_CODE`, `OVMF_VARS_ENROLLED`, `UKI_SIGNED`,
 `OVMF_CODE` is unset the harness autodetects `OVMF_CODE.fd` at the usual Fedora
 and Debian paths. Each case's qcow2 disk is converted to a raw file; the harness
 loop-mounts its ESP, overwrites every Linux UKI with the fixture, and leaves one
-loader entry pointing at the replaced binary. The install disk is 48G so
-`systemd-repart` can create `MjolnirState`; a 40G disk made repart fail and left
-both cases timing out waiting for the device.
+loader entry pointing at the replaced binary. The install disk is 48G. Guest
+repart runs after switch-root, too late for the initramfs cryptsetup, so the
+harness provisions `MjolnirState` on the host first: it copies
+`/usr/lib/repart.d/20-mjolnir-state.conf` from the pinned image with Podman and
+runs `systemd-repart --definitions=… --dry-run=no --discard=no` on the raw disk.
+That creates the empty-key LUKS2 partition the enrollment boot binds.
 
 Host tools: `qemu-system-x86_64`, `qemu-img`, `swtpm`, `sudo`, `losetup`, `blkid`,
-`mount`, `find`, `grep`, and an OVMF firmware package. Passwordless `sudo` is
+`mount`, `find`, `grep`, `podman`, `python3`, `systemd-repart`, and an OVMF
+firmware package. Passwordless `sudo` is
 required for the ESP mounts. Missing host prerequisites fail the job; only
 missing image-side fixtures produce a SKIP, so a green run always means both
 cases actually ran. The workflow installs all of them.
