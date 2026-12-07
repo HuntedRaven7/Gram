@@ -1,0 +1,19 @@
+{
+  "name": "Gram ISO build",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "runArgs": [
+    "--security-opt", "label=disable"
+  ],
+  "mounts": [
+    "source=${localEnv:XDG_RUNTIME_DIR}/podman/podman.sock,target=/run/podman/podman.sock,type=bind"
+  ],
+  "containerEnv": {
+    "CONTAINER_HOST": "unix:///run/podman/podman.sock",
+    "ZIG": "/opt/zig/zig"
+  },
+  "workspaceFolder": "/work",
+  "postCreateCommand": "zig version && podman version"
+}
