@@ -79,7 +79,8 @@ Keep business logic out of the TUI view. Add new external commands as plan actio
 4. Composefs backend is selected by the image. Gram does not rewrite the image's signed cmdline for Mjolnir.
 5. State partition writes are idempotent and gated by the profile's state label.
 6. The ISO is built from a full bootc export, so tools and firmware share one live root.
-7. Renovate owns the base image digest, zigzag pin, Zig version, and action SHAs.
+7. Renovate owns the base image digest, the Mjolnir CI image digest (`testing` tag),
+   the zigzag pin, Zig version, and action SHAs.
 
 ## Agent rules
 
