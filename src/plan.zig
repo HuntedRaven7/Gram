@@ -217,6 +217,9 @@ pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []c
         "bootc",               "install",                 "to-disk",
         "--composefs-backend",
     });
+    if (p.generic_image) {
+        try bootc_args.append(allocator, "--generic-image");
+    }
     if (c.encrypt) {
         if (p.block_setup.argument()) |setup| {
             try bootc_args.appendSlice(allocator, &.{ "--block-setup", setup });
@@ -613,6 +616,7 @@ test "bootc install leaves state partition creation to first boot" {
                     "install",
                     "to-disk",
                     "--composefs-backend",
+                    "--generic-image",
                     "--wipe",
                     "--filesystem",
                     "ext4",
@@ -666,6 +670,7 @@ test "block setup follows the profile when encryption is requested" {
                     "install",
                     "to-disk",
                     "--composefs-backend",
+                    "--generic-image",
                     "--wipe",
                     "--filesystem",
                     "ext4",
