@@ -18,6 +18,11 @@ pub const Options = struct {
     version: bool = false,
 };
 
+pub fn isHeadless(opts: Options) bool {
+    return opts.config_path != null or opts.dry_run or opts.yes or
+        opts.profile != null or opts.image != null or opts.disk != null;
+}
+
 pub const Prepared = struct {
     config: config_mod.Config,
     disks: []const disk_mod.Disk,
@@ -92,6 +97,22 @@ fn machineId(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
     );
 }
 
+fn chooseDisk(c: *config_mod.Config, disks: []const disk_mod.Disk, headless: bool) !void {
+    if (c.disk.len == 0) {
+        if (disks.len == 0) {
+            if (headless) return error.NoEligibleDisk;
+        } else {
+            c.disk = disks[0].path;
+        }
+    } else if (disks.len != 0) {
+        var found = false;
+        for (disks) |d| {
+            if (std.mem.eql(u8, d.path, c.disk)) found = true;
+        }
+        if (!found and !c.dry_run) return error.DiskNotEligible;
+    }
+}
+
 pub fn prepare(allocator: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, opts: Options, r: *runner_mod.Runner) !Prepared {
     var c = config_mod.defaults();
     if (opts.config_path) |path| {
@@ -125,19 +146,8 @@ pub fn prepare(allocator: std.mem.Allocator, io: std.Io, env: *const std.process
         &[_]disk_mod.Disk{}
     else
         try disk_mod.eligible(allocator, json, cmdline);
-    if (c.disk.len == 0) {
-        if (disks.len == 0) {
-            if (r.dry_run) c.disk = "/dev/vda" else return error.NoEligibleDisk;
-        } else {
-            c.disk = disks[0].path;
-        }
-    } else if (disks.len != 0) {
-        var found = false;
-        for (disks) |d| {
-            if (std.mem.eql(u8, d.path, c.disk)) found = true;
-        }
-        if (!found and !r.dry_run) return error.DiskNotEligible;
-    }
+    if (c.disk.len == 0 and disks.len == 0 and r.dry_run) c.disk = "/dev/vda";
+    try chooseDisk(&c, disks, isHeadless(opts));
 
     if (!r.dry_run) {
         const p = profile_mod.get(c.profile);
@@ -173,6 +183,13 @@ fn resolveImage(allocator: std.mem.Allocator, r: *runner_mod.Runner, image: []co
 test "digest detection" {
     try std.testing.expect(hasDigest("ghcr.io/huntedraven7/mjolnir@sha256:949e1a019f9d8b86586af85af81c398bc51d1d3eb22b3b3ef0d9bd6850d33b22"));
     try std.testing.expect(!hasDigest("ghcr.io/huntedraven7/mjolnir:testing"));
+}
+
+test "no eligible disk only fails headless" {
+    var c = config_mod.defaults();
+    try chooseDisk(&c, &[_]disk_mod.Disk{}, false);
+    try std.testing.expect(c.disk.len == 0);
+    try std.testing.expectError(error.NoEligibleDisk, chooseDisk(&c, &[_]disk_mod.Disk{}, true));
 }
 
 const dns_deadline = std.Io.Duration.fromSeconds(60);
