@@ -50,7 +50,7 @@ timeout "${timeout_s}s" qemu-system-x86_64 \
   -serial mon:stdio >"$log" 2>&1 || true
 
 status=0
-for needle in "Gram installer" "Reached target" "gram-installer.service" "multi-user.target"; do
+for needle in "Gram installer" "Install a bootc composefs image to a local disk." "Reached target" "gram-installer.service" "multi-user.target"; do
   if grep -aq "$needle" "$log"; then
     echo "boot check: found '$needle'"
   else

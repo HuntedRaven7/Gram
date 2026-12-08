@@ -221,6 +221,13 @@ const Model = struct {
                                 }
                                 self.message = "Confirmation did not match the disk path";
                             },
+                            .disk => {
+                                if (prepared.disks.len == 0) {
+                                    self.message = "No eligible disk selected";
+                                } else {
+                                    self.nextStep();
+                                }
+                            },
                             .done, .failed => return .quit,
                             else => self.nextStep(),
                         }
@@ -279,9 +286,13 @@ const Model = struct {
             },
             .disk => {
                 try body.appendSlice(alloc, "Target disk:\n");
+                if (prepared.disks.len == 0) {
+                    try body.appendSlice(alloc, "No eligible disks found. Attach a disk and restart.\n");
+                }
                 for (prepared.disks, 0..) |d, i| {
                     try append(alloc, &body, "  {s} {s} {s} {s}\n", .{ if (i == self.disk_index) ">" else " ", d.path, d.size, d.model });
                 }
+                if (self.message.len != 0) try append(alloc, &body, "\n{s}\n", .{self.message});
                 try body.appendSlice(alloc, "\nUp/Down  select   Enter  continue   Esc  quit\n");
             },
             .review => {

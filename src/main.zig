@@ -65,8 +65,7 @@ fn run(init: std.process.Init) !void {
     defer r.deinit();
     const prepared = try cli.prepare(allocator, init.io, init.environ_map, opts, &r);
 
-    const headless = opts.config_path != null or opts.dry_run or opts.yes or
-        opts.profile != null or opts.image != null or opts.disk != null;
+    const headless = cli.isHeadless(opts);
     if (headless) {
         try cli.apply(allocator, init.io, prepared.config, &r, execute.printStdout);
         // The install already succeeded. Mirroring the captured command log is
