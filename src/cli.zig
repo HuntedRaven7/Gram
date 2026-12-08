@@ -289,6 +289,7 @@ fn checkDns(allocator: std.mem.Allocator, io: std.Io, r: *runner_mod.Runner, pri
 
 pub fn apply(allocator: std.mem.Allocator, io: std.Io, c: config_mod.Config, r: *runner_mod.Runner, print: *const fn ([]const u8) void) !void {
     try config_mod.validate(c);
+    if (!r.dry_run and !c.yes) return error.HeadlessConfirmationRequired;
     var resolved = c;
     if (!r.dry_run and !hasDigest(c.image)) resolved.image = try resolveImage(allocator, r, c.image);
     try r.record(try std.fmt.allocPrint(allocator, "resolved image: {s}\n", .{resolved.image}));

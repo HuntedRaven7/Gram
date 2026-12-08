@@ -148,6 +148,12 @@ pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []c
         } });
     }
 
+    try actions.append(allocator, .{ .verify_signature = .{
+        .image = c.image,
+        .certificate_identity = p.certificate_identity,
+        .oidc_issuer = p.oidc_issuer,
+    } });
+
     try actions.append(allocator, .{ .command = .{
         .label = "wipe target disk",
         .argv = try dupeArgv(allocator, &.{ "wipefs", "--all", "--force", scratch }),
@@ -183,13 +189,6 @@ pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []c
         .label = "check free space before pull",
         .argv = try dupeArgv(allocator, &.{ "df", "-h", scratch_tmp, container_root, "/run" }),
     } });
-
-    try actions.append(allocator, .{ .verify_signature = .{
-        .image = c.image,
-        .certificate_identity = p.certificate_identity,
-        .oidc_issuer = p.oidc_issuer,
-    } });
-
     const pull_tmpdir = try std.fmt.allocPrint(allocator, "TMPDIR={s}", .{scratch_tmp});
     try actions.append(allocator, .{ .command = .{
         .label = "pull image",

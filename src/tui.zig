@@ -163,7 +163,8 @@ const Model = struct {
     }
 
     fn runInstall(self: *Model) void {
-        const c = self.config();
+        var c = self.config();
+        c.yes = true;
         app_runner = runner_mod.Runner.init(app_allocator, app_io, false);
         cli.apply(app_allocator, app_io, c, &app_runner, execute_mod.printStdout) catch |err| {
             self.step = .failed;
