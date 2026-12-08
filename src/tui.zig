@@ -15,7 +15,7 @@ var app_runner: runner_mod.Runner = undefined;
 var install_failed: bool = false;
 
 const Text = struct {
-    buf: [160]u8 = undefined,
+    buf: [1024]u8 = undefined,
     len: usize = 0,
 
     fn slice(self: *const Text) []const u8 {
@@ -42,6 +42,18 @@ const Text = struct {
     }
 };
 
+fn parseSshKeys(alloc: std.mem.Allocator, text: []const u8) ![]const []const u8 {
+    var keys: std.ArrayListUnmanaged([]const u8) = .empty;
+    errdefer keys.deinit(alloc);
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        const key = std.mem.trim(u8, line, " \t\r");
+        if (key.len == 0) continue;
+        try keys.append(alloc, key);
+    }
+    return keys.toOwnedSlice(alloc);
+}
+
 const Step = enum {
     welcome,
     profile,
@@ -66,6 +78,8 @@ const Model = struct {
     hostname: Text = .{},
     timezone: Text = .{},
     username: Text = .{},
+    password_hash: Text = .{},
+    ssh_keys: Text = .{},
     confirm: Text = .{},
     disk_index: usize = 0,
     field: usize = 0,
@@ -92,11 +106,16 @@ const Model = struct {
         self.hostname.set(prepared.config.hostname);
         self.timezone.set(prepared.config.timezone);
         self.username.set(prepared.config.username);
+        self.password_hash.set(prepared.config.password_hash);
+        if (std.mem.join(app_allocator, "\n", prepared.config.ssh_keys)) |joined| {
+            defer app_allocator.free(joined);
+            self.ssh_keys.set(joined);
+        } else |_| {}
         return .none;
     }
 
     fn identityFields(self: *const Model) usize {
-        return if (profile_mod.get(profiles[self.profile_index]).accepts_identity) 3 else 2;
+        return if (profile_mod.get(profiles[self.profile_index]).accepts_identity) 5 else 2;
     }
 
     fn current(self: *Model) ?*Text {
@@ -112,7 +131,9 @@ const Model = struct {
             .identity => switch (self.field) {
                 0 => &self.hostname,
                 1 => &self.timezone,
-                2 => if (self.identityFields() == 3) &self.username else null,
+                2 => if (self.identityFields() == 5) &self.username else null,
+                3 => if (self.identityFields() == 5) &self.password_hash else null,
+                4 => if (self.identityFields() == 5) &self.ssh_keys else null,
                 else => null,
             },
             .review => &self.confirm,
@@ -158,7 +179,12 @@ const Model = struct {
         c.registry_token = self.registry_token.slice();
         c.hostname = self.hostname.slice();
         c.timezone = self.timezone.slice();
-        c.username = if (self.identityFields() == 3) self.username.slice() else "";
+        c.username = if (self.identityFields() == 5) self.username.slice() else "";
+        c.password_hash = if (self.identityFields() == 5) self.password_hash.slice() else "";
+        c.ssh_keys = &.{};
+        if (self.identityFields() == 5) {
+            c.ssh_keys = parseSshKeys(app_allocator, self.ssh_keys.slice()) catch &.{};
+        }
         if (prepared.disks.len != 0) c.disk = prepared.disks[self.disk_index].path;
         return c;
     }
@@ -282,8 +308,10 @@ const Model = struct {
             .identity => {
                 try append(alloc, &body, "Hostname [{s}]: {s}\n", .{ if (self.field == 0) "*" else " ", self.hostname.slice() });
                 try append(alloc, &body, "Timezone [{s}]: {s}\n", .{ if (self.field == 1) "*" else " ", self.timezone.slice() });
-                if (self.identityFields() == 3) {
+                if (self.identityFields() == 5) {
                     try append(alloc, &body, "Username [{s}]: {s}\n", .{ if (self.field == 2) "*" else " ", self.username.slice() });
+                    try append(alloc, &body, "Password hash [{s}]: {s}\n", .{ if (self.field == 3) "*" else " ", if (self.password_hash.slice().len == 0) "" else "<set>" });
+                    try append(alloc, &body, "SSH keys [{s}]: {s}\n", .{ if (self.field == 4) "*" else " ", if (self.ssh_keys.slice().len == 0) "" else "<set>" });
                 }
                 try body.appendSlice(alloc, "\nTab  next field   Enter  continue   Esc  quit\n");
             },
@@ -334,4 +362,21 @@ pub fn start(allocator: std.mem.Allocator, io: std.Io, env: *const std.process.E
     defer program.deinit();
     try program.run();
     return !install_failed;
+}
+
+test "TUI ssh keys parse skips blank lines" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const keys = try parseSshKeys(arena.allocator(), "ssh-ed25519 AAAA\n\n  \nssh-rsa BBBB\n");
+    try std.testing.expectEqual(@as(usize, 2), keys.len);
+    try std.testing.expectEqualStrings("ssh-ed25519 AAAA", keys[0]);
+    try std.testing.expectEqualStrings("ssh-rsa BBBB", keys[1]);
+}
+
+test "TUI identity field count follows profile" {
+    var model: Model = .{};
+    model.profile_index = 0;
+    try std.testing.expectEqual(@as(usize, 2), model.identityFields());
+    model.profile_index = 1;
+    try std.testing.expectEqual(@as(usize, 5), model.identityFields());
 }
