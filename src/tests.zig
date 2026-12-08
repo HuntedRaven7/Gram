@@ -113,6 +113,9 @@ test "dry-run verifies each profile image signature before pulling" {
         const pull_pos = std.mem.indexOf(u8, log, "podman --root /var/lib/containers/storage --runroot /var/lib/containers/runroot pull ");
         try std.testing.expect(pull_pos != null);
         try std.testing.expect(verify_pos.? < pull_pos.?);
+        const wipe_pos = std.mem.indexOf(u8, log, "wipefs --all --force");
+        try std.testing.expect(wipe_pos != null);
+        try std.testing.expect(verify_pos.? < wipe_pos.?);
 
         const end = std.mem.indexOfScalarPos(u8, log, verify_pos.?, '\n') orelse log.len;
         const line = log[verify_pos.?..end];
@@ -120,6 +123,18 @@ test "dry-run verifies each profile image signature before pulling" {
         try std.testing.expect(std.mem.indexOf(u8, line, "--certificate-oidc-issuer https://token.actions.githubusercontent.com") != null);
         try std.testing.expect(std.mem.indexOf(u8, line, c.image) != null);
     }
+}
+
+test "headless apply without --yes fails before any external command runs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var c = config.defaults();
+    c.disk = "/dev/vda";
+    var r = runner.Runner.init(allocator, std.testing.io, false);
+    defer r.deinit();
+    try std.testing.expectError(error.HeadlessConfirmationRequired, cli.apply(allocator, std.testing.io, c, &r, quiet));
+    try std.testing.expectEqual(@as(usize, 0), r.log.items.len);
 }
 
 test "DNS check waits for the network and retries a failing lookup" {
