@@ -30,6 +30,7 @@ pub const Profile = struct {
     bootloader: []const u8 = "systemd",
     min_disk_bytes: u64 = 20 * 1000 * 1000 * 1000,
     require_uki: bool = true,
+    expect_composefs: bool = false,
     state_label: ?[]const u8 = null,
     kargs: []const []const u8 = &.{},
     block_setup: BlockSetup = .none,
@@ -50,6 +51,7 @@ pub fn get(id: Id) Profile {
             .filesystem = "ext4",
             .state_label = "MjolnirState",
             .accepts_identity = false,
+            .expect_composefs = true,
             .kargs = &.{
                 "systemd.firstboot=no",
                 "quiet",
@@ -89,4 +91,9 @@ test "block setup is owned by the profile" {
     try std.testing.expectEqual(BlockSetup.tpm2_luks, get(.muramasa).block_setup);
     try std.testing.expect(get(.mjolnir).block_setup.argument() == null);
     try std.testing.expectEqualStrings("tpm2-luks", get(.muramasa).block_setup.argument().?);
+}
+
+test "composefs verification is profile-owned" {
+    try std.testing.expect(get(.mjolnir).expect_composefs);
+    try std.testing.expect(!get(.muramasa).expect_composefs);
 }
