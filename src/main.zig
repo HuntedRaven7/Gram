@@ -77,7 +77,8 @@ fn run(init: std.process.Init) !void {
     }
 
     r.log.clearRetainingCapacity();
-    try tui.start(allocator, init.io, init.environ_map, prepared);
+    const ok = try tui.start(allocator, init.io, init.environ_map, prepared);
+    if (!ok) return error.InteractiveInstallFailed;
 }
 
 pub fn main(init: std.process.Init) !void {

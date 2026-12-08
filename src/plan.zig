@@ -117,9 +117,7 @@ fn keyfile(allocator: std.mem.Allocator, ssid: []const u8, psk: []const u8) ![]c
     , .{ ssid, psk });
 }
 
-pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []const u8) !Plan {
-    const p = profile_mod.get(c.profile);
-    const scratch = if (c.scratch_disk.len != 0) c.scratch_disk else c.disk;
+pub fn buildNetwork(allocator: std.mem.Allocator, c: config_mod.Config) !Plan {
     var actions: std.ArrayListUnmanaged(Action) = .empty;
     errdefer actions.deinit(allocator);
 
@@ -147,6 +145,15 @@ pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []c
             .stdin = try std.fmt.allocPrint(allocator, "{s}\n", .{c.registry_token}),
         } });
     }
+
+    return .{ .actions = try actions.toOwnedSlice(allocator) };
+}
+
+pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []const u8) !Plan {
+    const p = profile_mod.get(c.profile);
+    const scratch = if (c.scratch_disk.len != 0) c.scratch_disk else c.disk;
+    var actions: std.ArrayListUnmanaged(Action) = .empty;
+    errdefer actions.deinit(allocator);
 
     try actions.append(allocator, .{ .verify_signature = .{
         .image = c.image,
@@ -302,6 +309,13 @@ test "plan builds both profiles and keeps secrets out of argv" {
     c.registry_user = "bot";
     c.registry_token = "secret";
     const plan = try build(a, c, "00000000-0000-4000-8000-000000000000");
+    const network = try buildNetwork(a, c);
+    for (network.actions) |action| switch (action) {
+        .command => |cmd| {
+            for (cmd.argv) |arg| try std.testing.expect(!std.mem.eql(u8, arg, "secret"));
+        },
+        else => {},
+    };
 
     var found_install = false;
     var found_partition_wipe = false;

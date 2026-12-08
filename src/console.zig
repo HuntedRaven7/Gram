@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const serial_prefixes = [_][]const u8{ "ttyS", "ttyUSB", "ttyACM", "ttyAMA" };
+const serial_prefixes = [_][]const u8{ "ttyS", "ttyUSB", "ttyACM", "ttyAMA", "hvc" };
 
 /// The last name in /sys/class/tty/console/active is the console the kernel
 /// uses for /dev/console. Return it only when it is a serial console, since
@@ -30,6 +30,7 @@ test "serial console selection uses the last active console" {
     try std.testing.expectEqualStrings("ttyUSB0", serialConsole("tty0 ttyS0 ttyUSB0").?);
     try std.testing.expectEqualStrings("ttyACM0", serialConsole("ttyUSB1 ttyACM0\n").?);
     try std.testing.expectEqualStrings("ttyAMA0", serialConsole("ttyAMA0").?);
+    try std.testing.expectEqualStrings("hvc0", serialConsole("tty0 hvc0").?);
 }
 
 test "serial console selection keeps the virtual console default" {
@@ -39,7 +40,6 @@ test "serial console selection keeps the virtual console default" {
 }
 
 test "serial console selection ignores unknown and malformed names" {
-    try std.testing.expect(serialConsole("tty0 hvc0") == null);
     try std.testing.expect(serialConsole("tty0 ttyS") == null);
     try std.testing.expect(serialConsole("tty0 ttyS0,115200") == null);
 }
