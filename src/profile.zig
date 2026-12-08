@@ -31,9 +31,6 @@ pub const Profile = struct {
     min_disk_bytes: u64 = 20 * 1000 * 1000 * 1000,
     require_uki: bool = true,
     state_label: ?[]const u8 = null,
-    // Leave unpartitioned space for the image's first-boot systemd-repart
-    // state partition; bootc otherwise grows the root to fill the disk.
-    generic_image: bool = false,
     kargs: []const []const u8 = &.{},
     block_setup: BlockSetup = .none,
     accepts_identity: bool = true,
@@ -52,7 +49,6 @@ pub fn get(id: Id) Profile {
             // composefs UKI needs.
             .filesystem = "ext4",
             .state_label = "MjolnirState",
-            .generic_image = true,
             .accepts_identity = false,
             .kargs = &.{
                 "systemd.firstboot=no",

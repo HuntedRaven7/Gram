@@ -51,7 +51,9 @@ repart runs after switch-root, too late for the initramfs cryptsetup, so the
 harness provisions `MjolnirState` on the host first: it copies
 `/usr/lib/repart.d/20-mjolnir-state.conf` from the pinned image with Podman and
 runs `systemd-repart --definitions=… --dry-run=no --discard=no` on the raw disk.
-That creates the empty-key LUKS2 partition the enrollment boot binds.
+The raw copy is grown by 8G first because bootc grows the root across the whole
+install disk; repart otherwise sees only 1004K free. That creates the empty-key
+LUKS2 partition the enrollment boot binds.
 
 Host tools: `qemu-system-x86_64`, `qemu-img`, `swtpm`, `sudo`, `losetup`, `blkid`,
 `mount`, `find`, `grep`, `podman`, `python3`, `systemd-repart`, and an OVMF

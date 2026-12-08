@@ -160,6 +160,10 @@ provision_state() {
   fi
   podman rm -f "$cid" >/dev/null || true
 
+  # bootc grows the root across the whole install disk, so there is no free
+  # space for repart. Grow the throwaway raw copy by 8G to make room; the
+  # original installed disk is untouched.
+  qemu-img resize -f raw "$raw" +8G >/dev/null || fail "cannot grow $raw for repart"
   loop=$(sudo losetup -f --show -P "$raw") || fail "cannot attach $raw for repart"
   if ! sudo systemd-repart --definitions="$defs" --dry-run=no --discard=no "$loop"; then
     sudo losetup -d "$loop" 2>/dev/null || true
