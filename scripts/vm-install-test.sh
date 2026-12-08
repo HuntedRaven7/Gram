@@ -31,7 +31,7 @@ fi
 mkdir -p "$work"
 qmp="$work/qmp.sock"
 rm -f "$qmp"
-qemu-img create -f qcow2 "$disk" 40G >/dev/null
+qemu-img create -f qcow2 "$disk" 56G >/dev/null
 qemu-img create -f qcow2 "$scratch" 20G >/dev/null
 kvm=()
 if [ -w /dev/kvm ]; then kvm=(-enable-kvm); fi

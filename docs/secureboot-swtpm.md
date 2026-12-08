@@ -1,10 +1,13 @@
 # Secure Boot unlock test
 
-`scripts/secureboot-swtpm-test.sh` is the CI harness for issue #19. It boots the
-Mjolnir disk installed by `scripts/vm-install-test.sh` twice under OVMF and
-`swtpm`. Each case gets its own copy of the enrolled OVMF variable store and its
-own TPM state directory, so a failed unseal in one case cannot leak into the
-other. The workflow uploads both serial logs as artifacts.
+`scripts/secureboot-swtpm-test.sh` is the CI harness for issue #19. It takes the
+disk installed by `scripts/vm-install-test.sh`. Each case gets its own disk copy
+and TPM state directory, then runs two boots under OVMF and `swtpm`: an
+enrollment boot with the signed fixture, and a verification boot with the case's
+UKI. The enrollment boot binds the TPM slot and wipes the empty passphrase
+slot, so the verification boot is the first one that can really prove unlock or
+its failure. Separate TPM state keeps a failed unseal in one case from leaking
+into the other. The workflow uploads all four serial logs as artifacts.
 
 ## What the harness proves
 
@@ -36,14 +39,28 @@ artifacts explain the failure.
 | `uki-unknown.efi` | UKI signed by a different, unenrolled key |
 
 Env overrides: `DISK`, `OVMF_CODE`, `OVMF_VARS_ENROLLED`, `UKI_SIGNED`,
-`UKI_UNKNOWN`, `FIXTURE_DIR`, `ESP_DEV`, `UKI_ESP_PATH`, `WORK`, `LOG_SIGNED`,
-`LOG_UNKNOWN`, `BOOT_TIMEOUT`, `SWTPM`. When `OVMF_CODE` is unset the harness
-autodetects `OVMF_CODE.fd` at the usual Fedora and Debian paths. The signed and unknown UKIs are copied into
-`$UKI_ESP_PATH` on `$ESP_DEV` of a throwaway copy of the installed disk with
-`guestfish` before each boot.
+`UKI_UNKNOWN`, `FIXTURE_DIR`, `WORK`, `LOG_SIGNED`, `LOG_UNKNOWN`,
+`LOG_SIGNED_ENROLL`, `LOG_UNKNOWN_ENROLL`, `BOOT_TIMEOUT`, `SWTPM`,
+`UNLOCK_NEEDLE`, `PCR_NEEDLE`, `UNSEAL_FAIL_NEEDLE`, and `ENROLL_NEEDLE`. When
+`OVMF_CODE` is unset the harness autodetects `OVMF_CODE.fd` at the usual Fedora
+and Debian paths. Each case's qcow2 disk is converted to a raw file; the harness
+loop-mounts its ESP, overwrites every Linux UKI with the fixture, and leaves one
+loader entry pointing at the replaced binary. The install disk is 56G; repart
+reports a 49.9G minimum, so a 48G disk left only 1004K free and failed. Guest
+repart runs after switch-root, too late for the initramfs cryptsetup, so the
+harness provisions `MjolnirState` on the host first: it copies
+`/usr/lib/repart.d/20-mjolnir-state.conf` from the pinned image with Podman and
+runs `systemd-repart --definitions=… --dry-run=no --discard=no` on the raw disk.
+The raw copy is grown by 8G first because bootc grows the root across the whole
+install disk; repart otherwise sees only 1004K free. That creates the empty-key
+LUKS2 partition the enrollment boot binds.
 
-Host tools: `qemu-system-x86_64`, `qemu-img`, `swtpm`, `guestfish`, `grep`,
-`timeout`, and an OVMF firmware package. The workflow installs all of them.
+Host tools: `qemu-system-x86_64`, `qemu-img`, `swtpm`, `sudo`, `losetup`, `blkid`,
+`mount`, `find`, `grep`, `podman`, `python3`, `systemd-repart`, and an OVMF
+firmware package. Passwordless `sudo` is
+required for the ESP mounts. Missing host prerequisites fail the job; only
+missing image-side fixtures produce a SKIP, so a green run always means both
+cases actually ran. The workflow installs all of them.
 
 ## Status: blocked on the Mjolnir image repository
 

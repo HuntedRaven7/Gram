@@ -69,8 +69,9 @@ fi
 
 # Three units fail for reasons outside the target image's health. Each reason
 # is backed by the serial log from install run 46061703955:
-#   Repartition Root Disk: systemd-repart wants 41.9G, the harness disk is
-#     40G; the installed ext4 root still mounts and switch-root succeeds.
+#   Repartition Root Disk: an older harness disk was 40G while repart wants
+#     41.9G; the allowlist stays for the synthetic log fixtures. The live
+#     harness now uses a 56G disk so this unit succeeds.
 #   Load Audit Rules: augenrules invokes /bin/sh, absent in this shell-free
 #     image; auditd itself starts and reports "Init complete".
 #   Wait for Network to be Online: the QEMU user-mode link never reaches

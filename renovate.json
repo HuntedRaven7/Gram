@@ -18,6 +18,17 @@
     },
     {
       "customType": "regex",
+      "description": "Mjolnir image digest used by CI installs and the Secure Boot test",
+      "managerFilePatterns": ["/(^|/)tests/ci-install\\.json$/"],
+      "matchStrings": [
+        "\"image\":\\s*\"ghcr\\.io/huntedraven7/mjolnir@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "depNameTemplate": "ghcr.io/huntedraven7/mjolnir",
+      "datasourceTemplate": "docker",
+      "currentValueTemplate": "testing"
+    },
+    {
+      "customType": "regex",
       "description": "Ubuntu base image for the devcontainer toolchain",
       "managerFilePatterns": ["/(^|/)\\.devcontainer/Dockerfile$/"],
       "matchStrings": [
