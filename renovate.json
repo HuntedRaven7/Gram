@@ -2,7 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "labels": ["dependencies"],
-  "dependencyDashboard": true,
+  "dependencyDashboard": { "enabled": true },
   "schedule": ["after 6am and before 9am on Monday"],
   "prConcurrentLimit": 3,
   "customManagers": [
@@ -29,16 +29,6 @@
     },
     {
       "customType": "regex",
-      "description": "Ubuntu base image for the devcontainer toolchain",
-      "managerFilePatterns": ["/(^|/)\\.devcontainer/Dockerfile$/"],
-      "matchStrings": [
-        "FROM docker\\.io/library/ubuntu:[^@]+@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "docker.io/library/ubuntu",
-      "datasourceTemplate": "docker"
-    },
-    {
-      "customType": "regex",
       "description": "Pinned zigzag release and commit in build.zig.zon",
       "managerFilePatterns": ["/(^|/)build\\.zig\\.zon$/"],
       "matchStrings": [
@@ -47,6 +37,7 @@
       "depNameTemplate": "meszmate/zigzag",
       "datasourceTemplate": "github-tags",
       "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.*)$",
       "autoReplaceStringTemplate": "git+https://github.com/meszmate/zigzag?ref=v{{{newValue}}}#{{{newDigest}}}"
     },
     {
