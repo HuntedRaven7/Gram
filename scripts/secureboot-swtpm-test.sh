@@ -173,8 +173,18 @@ provision_state() {
 }
 
 start_swtpm() {
-  local tpm_dir="$1"
+  local tpm_dir="$1" old
   mkdir -p "$tpm_dir"
+  if [ -f "$tpm_dir/swtpm.pid" ]; then
+    old=$(cat "$tpm_dir/swtpm.pid")
+    if kill -0 "$old" 2>/dev/null; then
+      cmd=$(tr '\0' ' ' <"/proc/$old/cmdline" 2>/dev/null || true)
+      case "$cmd" in
+      *swtpm*) kill "$old" 2>/dev/null || true ;;
+      esac
+    fi
+  fi
+  rm -f "$tpm_dir/swtpm.pid" "$tpm_dir/swtpm-sock"
   "$swtpm_bin" socket \
     --tpmstate "dir=$tpm_dir" \
     --ctrl "type=unixio,path=$tpm_dir/swtpm-sock" \
@@ -198,6 +208,7 @@ boot_until() {
   local case_work="$1" log="$2" needle="$3" enroll="$4"
   local tpm_dir="$case_work/tpm" pid ok=0
   local smbios=()
+  start_swtpm "$tpm_dir"
   if [ "$enroll" -eq 1 ]; then
     smbios=(-smbios "type=11,value=io.systemd.credential:mjolnir.enroll=1")
   fi
@@ -239,7 +250,6 @@ run_case() {
     fail "cannot convert $disk for $case"
   provision_state "$case_work"
   cp "$vars_enrolled" "$case_work/vars.fd"
-  start_swtpm "$case_work/tpm"
 
   # Enrollment boot binds the TPM slot and wipes the empty passphrase slot.
   install_uki "$case_work" "$uki_signed"
