@@ -119,6 +119,7 @@ pub fn errorMessage(err: anyerror) ?[]const u8 {
     return switch (err) {
         error.MjolnirRejectsDesktopIdentity => "mjolnir profile rejects username, passwordHash and sshKeys",
         error.HeadlessConfirmationRequired => "headless install requires --yes",
+        error.InteractiveInstallFailed => "interactive install failed",
         error.NoEligibleDisk => "no eligible disks: removable, mounted and boot disks are excluded",
         error.DiskTooSmall => "target disk is below the profile minimum",
         error.DiskNotEligible => "configured disk is not eligible",

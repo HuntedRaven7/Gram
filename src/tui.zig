@@ -12,6 +12,7 @@ var app_allocator: std.mem.Allocator = undefined;
 var app_io: std.Io = undefined;
 var prepared: cli.Prepared = undefined;
 var app_runner: runner_mod.Runner = undefined;
+var install_failed: bool = false;
 
 const Text = struct {
     buf: [160]u8 = undefined,
@@ -167,6 +168,7 @@ const Model = struct {
         c.yes = true;
         app_runner = runner_mod.Runner.init(app_allocator, app_io, false);
         cli.apply(app_allocator, app_io, c, &app_runner, execute_mod.printStdout) catch |err| {
+            install_failed = true;
             self.step = .failed;
             self.message = @errorName(err);
             self.detail = app_runner.log.items;
@@ -323,11 +325,13 @@ const Model = struct {
     }
 };
 
-pub fn start(allocator: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, p: cli.Prepared) !void {
+pub fn start(allocator: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, p: cli.Prepared) !bool {
+    install_failed = false;
     app_allocator = allocator;
     app_io = io;
     prepared = p;
     var program = zz.Program(Model).init(allocator, io, env);
     defer program.deinit();
     try program.run();
+    return !install_failed;
 }

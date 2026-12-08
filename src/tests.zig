@@ -55,9 +55,11 @@ test "dry-run plan never contains secrets" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
+    const network = try plan.buildNetwork(allocator, c);
     const p = try plan.build(allocator, c, "00000000-0000-4000-8000-000000000000");
     var r = runner.Runner.init(allocator, std.testing.io, true);
     defer r.deinit();
+    try execute.execute(allocator, &r, network.actions, quiet);
     try execute.execute(allocator, &r, p.actions, quiet);
 
     for ([_][]const u8{ psk, token, hash }) |secret| {
@@ -135,6 +137,28 @@ test "headless apply without --yes fails before any external command runs" {
     defer r.deinit();
     try std.testing.expectError(error.HeadlessConfirmationRequired, cli.apply(allocator, std.testing.io, c, &r, quiet));
     try std.testing.expectEqual(@as(usize, 0), r.log.items.len);
+}
+
+test "dry-run apply brings WiFi up before resolving the image" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var c = config.defaults();
+    c.disk = "/dev/vda";
+    c.ssid = "testnet";
+    c.psk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    c.dry_run = true;
+    var r = runner.Runner.init(allocator, std.testing.io, true);
+    defer r.deinit();
+
+    try cli.apply(allocator, std.testing.io, c, &r, quiet);
+    const log = r.log.items;
+    const wifi = std.mem.indexOf(u8, log, "[dry-run] nmcli connection up gram-wifi");
+    const resolved = std.mem.indexOf(u8, log, "resolved image:");
+    try std.testing.expect(wifi != null);
+    try std.testing.expect(resolved != null);
+    try std.testing.expect(wifi.? < resolved.?);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, log, "nmcli connection up gram-wifi"));
 }
 
 test "DNS check waits for the network and retries a failing lookup" {

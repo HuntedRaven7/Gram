@@ -5,13 +5,13 @@ warning: mjolnir credential control-plane-endpoint not found, not staged
 warning: mjolnir credential varlink-httpd.tls.trust not found, not staged
 warning: mjolnir credential fleet-kubeconfig not found, not staged
 [dry-run] lsblk -J -d -o PATH,SIZE,TYPE,MODEL,SERIAL,TRAN,RM,MOUNTPOINT
-resolved image: ghcr.io/huntedraven7/mjolnir:testing
-dns check skipped in dry-run for ghcr.io
 write live WiFi profile
 reload NetworkManager
 [dry-run] nmcli connection reload
 connect WiFi
 [dry-run] nmcli connection up gram-wifi
+resolved image: ghcr.io/huntedraven7/mjolnir:testing
+dns check skipped in dry-run for ghcr.io
 verify image signature
 [dry-run] cosign verify --certificate-identity-regexp ^https://github\.com/HuntedRaven7/Mjolnir/\.github/workflows/build\.yml@refs/heads/(testing|gh-readonly-queue/testing/.+)$ --certificate-oidc-issuer https://token.actions.githubusercontent.com --new-bundle-format=false ghcr.io/huntedraven7/mjolnir:testing
 wipe target disk
