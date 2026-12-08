@@ -20,7 +20,7 @@ Read `AGENTS.md` first. This file points to the right document and check for the
 
 Mjolnir's firstboot wizard waits for input on the harness serial console, so `multi-user.target` is not reached and the enabled `mjolnir-boot-report.service` never prints bootc status JSON. Assert the pinned digest from the install log instead. `scripts/check-boot-log.sh` allows three named failed units as harness or shell-free-image artifacts and warns for each; every other failed unit still fails the run.
 
-The Secure Boot harness needs a 48G install disk and provisions `MjolnirState` on the host from the pinned image's `repart.d` definition before booting; guest repart is too late for initramfs cryptsetup. Each case first boots with the signed fixture and `mjolnir.enroll` to bind the TPM slot, then boots with its own UKI to assert unlock or failure. `guestfish` is not used: convert the qcow2 to raw, mount the ESP through a loop device with passwordless sudo, and overwrite every Linux UKI. Full contract: `docs/secureboot-swtpm.md`.
+The Secure Boot harness needs a 56G install disk (repart needs 49.9G) and provisions `MjolnirState` on the host from the pinned image's `repart.d` definition before booting; guest repart is too late for initramfs cryptsetup. Each case first boots with the signed fixture and `mjolnir.enroll` to bind the TPM slot, then boots with its own UKI to assert unlock or failure. `guestfish` is not used: convert the qcow2 to raw, mount the ESP through a loop device with passwordless sudo, and overwrite every Linux UKI. Full contract: `docs/secureboot-swtpm.md`.
 
 ## Checklist for every PR
 

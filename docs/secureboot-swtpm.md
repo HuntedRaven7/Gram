@@ -45,7 +45,8 @@ Env overrides: `DISK`, `OVMF_CODE`, `OVMF_VARS_ENROLLED`, `UKI_SIGNED`,
 `OVMF_CODE` is unset the harness autodetects `OVMF_CODE.fd` at the usual Fedora
 and Debian paths. Each case's qcow2 disk is converted to a raw file; the harness
 loop-mounts its ESP, overwrites every Linux UKI with the fixture, and leaves one
-loader entry pointing at the replaced binary. The install disk is 48G. Guest
+loader entry pointing at the replaced binary. The install disk is 56G; repart
+reports a 49.9G minimum, so a 48G disk left only 1004K free and failed. Guest
 repart runs after switch-root, too late for the initramfs cryptsetup, so the
 harness provisions `MjolnirState` on the host first: it copies
 `/usr/lib/repart.d/20-mjolnir-state.conf` from the pinned image with Podman and
