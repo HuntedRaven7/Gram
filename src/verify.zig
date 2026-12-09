@@ -75,18 +75,19 @@ fn normalizedDigest(value: []const u8) []const u8 {
     return unmarked;
 }
 
+/// Raw UKI bytes can have binary junk before the argument, so search inside each token.
+fn composefsValue(token: []const u8) ?[]const u8 {
+    if (std.mem.indexOf(u8, token, composefs_digest_karg)) |at| return token[at + composefs_digest_karg.len ..];
+    if (std.mem.indexOf(u8, token, composefs_karg)) |at| return token[at + composefs_karg.len ..];
+    return null;
+}
+
 /// Accept any embedded composefs value matching either computed digest. The
 /// first embedded value is returned for the mismatch diagnostic.
 fn composefsDigestMatches(cmdline: []const u8, v1: []const u8, v2: []const u8, first_value: ?*[]const u8) bool {
     var it = std.mem.tokenizeAny(u8, cmdline, " \t\r\n\x00");
     while (it.next()) |raw| {
-        const token = std.mem.trimStart(u8, raw, "?");
-        const value = if (std.mem.startsWith(u8, token, composefs_digest_karg))
-            token[composefs_digest_karg.len..]
-        else if (std.mem.startsWith(u8, token, composefs_karg))
-            token[composefs_karg.len..]
-        else
-            continue;
+        const value = composefsValue(raw) orelse continue;
         const embedded = normalizedDigest(value);
         if (first_value) |out| {
             if (out.*.len == 0) out.* = embedded;
@@ -259,13 +260,7 @@ fn verifyComposefsImages(allocator: std.mem.Allocator, io: std.Io, cmdline: []co
     var it = std.mem.tokenizeAny(u8, cmdline, " \t\r\n\x00");
     var first_digest: ?[]const u8 = null;
     while (it.next()) |raw| {
-        const token = std.mem.trimStart(u8, raw, "?");
-        const value = if (std.mem.startsWith(u8, token, composefs_digest_karg))
-            token[composefs_digest_karg.len..]
-        else if (std.mem.startsWith(u8, token, composefs_karg))
-            token[composefs_karg.len..]
-        else
-            continue;
+        const value = composefsValue(raw) orelse continue;
         const digest = normalizedDigest(value);
         if (digest.len != 128) continue;
         var hex = true;
@@ -379,11 +374,18 @@ pub fn verifyWithComposefs(
                 return err;
             };
             defer r.run(&.{ "umount", root_mount_point }) catch {};
-            const cmdline = readUkiCmdline(allocator, r.io, uki_path) catch |err| {
-                diag(r.io, "cannot read signed UKI cmdline for composefs check: {s}", .{@errorName(err)});
-                return err;
+            var from_raw = false;
+            const cmdline = readUkiCmdline(allocator, r.io, uki_path) catch |err| blk: {
+                if (err != error.MissingUkiCmdline) return err;
+                diag(r.io, "signed UKI cmdline absent; trying raw UKI", .{});
+                from_raw = true;
+                break :blk std.Io.Dir.cwd().readFileAlloc(r.io, uki_path, allocator, .unlimited) catch |raw_err| {
+                    diag(r.io, "cannot read raw UKI for composefs check: {s}", .{@errorName(raw_err)});
+                    return raw_err;
+                };
             };
             defer allocator.free(cmdline);
+            diag(r.io, "composefs cmdline source: {s}", .{if (from_raw) "raw UKI" else "PE .cmdline section"});
             try verifyComposefsImages(allocator, r.io, cmdline, root_mount_point);
         }
     }
@@ -577,6 +579,27 @@ test "embedded composefs digest needs a matching EROFS image" {
     try std.testing.expectError(
         error.ComposefsImageMissing,
         verifyComposefsImages(allocator, io, std.fmt.comptimePrint("composefs={s}", .{"a" ** 125 ++ "/.."}), root),
+    );
+}
+
+test "raw UKI bytes with junk before the composefs argument are accepted" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    const digest = "a" ** 128;
+    const image = std.fmt.comptimePrint("composefs/images/{s}", .{digest});
+    try tmp.dir.createDirPath(io, "composefs/images");
+    try tmp.dir.writeFile(io, .{ .sub_path = image, .data = "erofs" });
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    defer allocator.free(root);
+
+    try verifyComposefsImages(allocator, io, "\x7fELF\x02\x01\x01\x00\x00\x99\x03composefs=" ++ digest ++ "\x00junk\x00", root);
+    try verifyComposefsImages(allocator, io, "\x01\x02composefs.digest=v1-sha512-12:" ++ digest ++ "\x00", root);
+    try checkFixtureDigests("\x99\x03composefs=" ++ digest ++ "\x00", digest, digest);
+    try std.testing.expectError(
+        error.ComposefsImageMissing,
+        verifyComposefsImages(allocator, io, "\x99\x03composefs=" ++ "a" ** 127 ++ "\x00", root),
     );
 }
 
