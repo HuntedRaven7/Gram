@@ -207,7 +207,7 @@ pub fn execute(allocator: std.mem.Allocator, r: *runner_mod.Runner, actions: []p
             .verify => |v| {
                 try note(r, v.label);
                 print(v.label);
-                try verify_mod.verify(allocator, r, v.disk, v.require_uki);
+                try verify_mod.verify(allocator, r, v.disk, v.require_uki, v.check_composefs);
             },
         }
     }

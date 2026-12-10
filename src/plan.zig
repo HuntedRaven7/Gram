@@ -47,6 +47,7 @@ pub const Verify = struct {
     label: []const u8,
     disk: []const u8,
     require_uki: bool,
+    check_composefs: bool = false,
 };
 
 pub const Action = union(enum) {
@@ -292,6 +293,7 @@ pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []c
         .label = "verify installed disk",
         .disk = c.disk,
         .require_uki = p.require_uki,
+        .check_composefs = p.expect_composefs,
     } });
 
     return .{ .actions = try actions.toOwnedSlice(allocator) };
@@ -319,6 +321,7 @@ test "plan builds both profiles and keeps secrets out of argv" {
 
     var found_install = false;
     var found_partition_wipe = false;
+    var found_verify = false;
     for (plan.actions) |action| switch (action) {
         .command => |cmd| {
             for (cmd.argv) |arg| try std.testing.expect(!std.mem.eql(u8, arg, "secret"));
@@ -328,10 +331,15 @@ test "plan builds both profiles and keeps secrets out of argv" {
             }
         },
         .wipe_partitions => found_partition_wipe = true,
+        .verify => |v| {
+            found_verify = true;
+            try std.testing.expect(v.check_composefs);
+        },
         else => {},
     };
     try std.testing.expect(found_install);
     try std.testing.expect(found_partition_wipe);
+    try std.testing.expect(found_verify);
 }
 
 test "registry derived from image" {

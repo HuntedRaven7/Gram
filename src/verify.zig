@@ -14,12 +14,15 @@ const Lsblk = struct {
 };
 
 const mount_point = "/mnt/gram-verify-esp";
+const root_mount_point = "/mnt/gram-verify-root";
 // The composefs backend keeps UKIs one level below EFI/Linux so systemd-boot
 // shows only the BLS entries in its menu. Gram must check that directory, not
 // the parent, which holds only the `bootc` subdirectory.
 const uki_dir = mount_point ++ "/EFI/Linux/bootc";
 const loader_dir = mount_point ++ "/EFI/BOOT";
 const composefs_karg = "composefs=";
+const composefs_digest_karg = "composefs.digest=";
+const composefs_images_dir = "/composefs/images";
 const mismatch_prefix = "composefs digest mismatch: embedded=";
 const uki_cmdline_prefix = "gram-verify: uki-cmdline=";
 const max_cmdline_bytes = 16 * 1024;
@@ -40,8 +43,10 @@ fn diag(io: std.Io, comptime fmt: []const u8, args: anytype) void {
 pub const ComposefsDigests = struct {
     /// Kernel cmdline from the signed UKI, carrying composefs=<digest>.
     embedded_cmdline: []const u8,
-    /// Digest recomputed from the installed EROFS metadata.
+    /// Digest recomputed from the installed EROFS metadata (v1 by default).
     computed: []const u8,
+    /// Second digest for EROFS v2; fixtures and v1-only callers leave it unset.
+    computed_v2: ?[]const u8 = null,
 };
 
 /// Parse the `composefs=<digest>` kernel argument out of a cmdline string.
@@ -58,6 +63,40 @@ pub fn parseComposefsDigest(cmdline: []const u8) ?[]const u8 {
     return null;
 }
 
+/// Strip a leading `?` marker or a `v1-sha512-12:` style digest label.
+fn normalizedDigest(value: []const u8) []const u8 {
+    const unmarked = std.mem.trimStart(u8, value, "?");
+    if (std.mem.indexOfScalar(u8, unmarked, ':')) |colon| {
+        const prefix = unmarked[0..colon];
+        if (prefix.len != 0 and prefix[0] == 'v' and std.mem.indexOf(u8, prefix, "-sha512-") != null) {
+            return unmarked[colon + 1 ..];
+        }
+    }
+    return unmarked;
+}
+
+/// Raw UKI bytes can have binary junk before the argument, so search inside each token.
+fn composefsValue(token: []const u8) ?[]const u8 {
+    if (std.mem.indexOf(u8, token, composefs_digest_karg)) |at| return token[at + composefs_digest_karg.len ..];
+    if (std.mem.indexOf(u8, token, composefs_karg)) |at| return token[at + composefs_karg.len ..];
+    return null;
+}
+
+/// Accept any embedded composefs value matching either computed digest. The
+/// first embedded value is returned for the mismatch diagnostic.
+fn composefsDigestMatches(cmdline: []const u8, v1: []const u8, v2: []const u8, first_value: ?*[]const u8) bool {
+    var it = std.mem.tokenizeAny(u8, cmdline, " \t\r\n\x00");
+    while (it.next()) |raw| {
+        const value = composefsValue(raw) orelse continue;
+        const embedded = normalizedDigest(value);
+        if (first_value) |out| {
+            if (out.*.len == 0) out.* = embedded;
+        }
+        if (std.mem.eql(u8, embedded, v1) or std.mem.eql(u8, embedded, v2)) return true;
+    }
+    return false;
+}
+
 /// Fail with both values when the digest embedded in the signed UKI differs
 /// from the digest computed from the installed EROFS metadata. The recorded
 /// detail lets the operator see why Gram refuses to report success.
@@ -72,12 +111,21 @@ pub fn checkComposefsDigest(r: *runner_mod.Runner, embedded: []const u8, compute
     return error.ComposefsDigestMismatch;
 }
 
-/// Parse the embedded cmdline and check its composefs digest against the
-/// digest computed from the installed EROFS metadata.
+/// Parse the embedded cmdline and check any composefs digest against the
+/// digests computed from the installed EROFS metadata.
 pub fn verifyComposefs(r: *runner_mod.Runner, digests: ComposefsDigests) !void {
-    const embedded = parseComposefsDigest(digests.embedded_cmdline) orelse
-        return error.ComposefsDigestMissing;
-    try checkComposefsDigest(r, embedded, digests.computed);
+    const v1 = digests.computed;
+    const v2 = digests.computed_v2 orelse v1;
+    var embedded: []const u8 = "";
+    if (composefsDigestMatches(digests.embedded_cmdline, v1, v2, &embedded)) return;
+    if (embedded.len == 0) return error.ComposefsDigestMissing;
+    diag(r.io, "composefs digest mismatch: embedded={s} computed={s} computed_v2={s}", .{ embedded, v1, v2 });
+    const detail = try std.fmt.allocPrint(r.allocator, "{s}{s} computed={s} computed_v2={s}\n", .{
+        mismatch_prefix, embedded, v1, v2,
+    });
+    defer r.allocator.free(detail);
+    try r.record(detail);
+    return error.ComposefsDigestMismatch;
 }
 
 fn hasEfiFile(io: std.Io, path: []const u8) bool {
@@ -205,19 +253,53 @@ fn shown(value: ?[]const u8) []const u8 {
     return value orelse "none";
 }
 
-pub fn verify(allocator: std.mem.Allocator, r: *runner_mod.Runner, disk: []const u8, require_uki: bool) !void {
-    return verifyWithComposefs(allocator, r, disk, require_uki, null);
+/// Check that an embedded composefs digest names an EROFS image under the
+/// installed root, which the caller mounts read-only. A token must be exactly
+/// 128 hex characters before it can become a path component.
+fn verifyComposefsImages(allocator: std.mem.Allocator, io: std.Io, cmdline: []const u8, root: []const u8) !void {
+    var it = std.mem.tokenizeAny(u8, cmdline, " \t\r\n\x00");
+    var first_digest: ?[]const u8 = null;
+    while (it.next()) |raw| {
+        const value = composefsValue(raw) orelse continue;
+        const digest = normalizedDigest(value);
+        if (digest.len != 128) continue;
+        var hex = true;
+        for (digest) |c| {
+            if (!std.ascii.isHex(c)) {
+                hex = false;
+                break;
+            }
+        }
+        if (!hex) continue;
+        if (first_digest == null) first_digest = digest;
+        const path = try std.fmt.allocPrint(allocator, "{s}{s}/{s}", .{ root, composefs_images_dir, digest });
+        defer allocator.free(path);
+        const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch continue;
+        file.close(io);
+        diag(io, "composefs image present: {s}", .{path});
+        return;
+    }
+    if (first_digest) |digest| {
+        diag(io, "no composefs EROFS image at {s}{s}/{s}", .{ root, composefs_images_dir, digest });
+    } else {
+        diag(io, "no 128-hex composefs digest in signed UKI cmdline", .{});
+    }
+    return error.ComposefsImageMissing;
 }
 
-/// Presence checks plus an optional composefs digest check. Production callers
-/// pass the digests once the installed EROFS digest can be recomputed; until
-/// then a null leaves the presence-only behaviour intact. Profiles without a
-/// signed composefs digest supply no digests, so they keep presence-only checks.
+pub fn verify(allocator: std.mem.Allocator, r: *runner_mod.Runner, disk: []const u8, require_uki: bool, check_composefs: bool) !void {
+    return verifyWithComposefs(allocator, r, disk, require_uki, check_composefs, null);
+}
+
+/// Presence checks plus an optional composefs digest check. Production plans
+/// set `check_composefs`; pure tests can pass precomputed digests instead.
+/// Profiles without a UKI keep the presence-only checks.
 pub fn verifyWithComposefs(
     allocator: std.mem.Allocator,
     r: *runner_mod.Runner,
     disk: []const u8,
     require_uki: bool,
+    check_composefs: bool,
     composefs: ?ComposefsDigests,
 ) !void {
     if (r.dry_run) return;
@@ -282,7 +364,30 @@ pub fn verifyWithComposefs(
         const uki_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ uki_dir, uki_name });
         defer allocator.free(uki_path);
         reportUkiCmdline(allocator, r.io, uki_path);
-        if (composefs) |digests| try verifyComposefs(r, digests);
+        if (composefs) |digests| {
+            try verifyComposefs(r, digests);
+        } else if (check_composefs) {
+            try std.Io.Dir.cwd().createDirPath(r.io, root_mount_point);
+            defer std.Io.Dir.cwd().deleteDir(r.io, root_mount_point) catch {};
+            r.run(&.{ "mount", "-o", "ro", layout.root.?, root_mount_point }) catch |err| {
+                diag(r.io, "cannot mount root {s} at {s}: {s}", .{ layout.root.?, root_mount_point, @errorName(err) });
+                return err;
+            };
+            defer r.run(&.{ "umount", root_mount_point }) catch {};
+            var from_raw = false;
+            const cmdline = readUkiCmdline(allocator, r.io, uki_path) catch |err| blk: {
+                if (err != error.MissingUkiCmdline) return err;
+                diag(r.io, "signed UKI cmdline absent; trying raw UKI", .{});
+                from_raw = true;
+                break :blk std.Io.Dir.cwd().readFileAlloc(r.io, uki_path, allocator, .unlimited) catch |raw_err| {
+                    diag(r.io, "cannot read raw UKI for composefs check: {s}", .{@errorName(raw_err)});
+                    return raw_err;
+                };
+            };
+            defer allocator.free(cmdline);
+            diag(r.io, "composefs cmdline source: {s}", .{if (from_raw) "raw UKI" else "PE .cmdline section"});
+            try verifyComposefsImages(allocator, r.io, cmdline, root_mount_point);
+        }
     }
     diag(r.io, "checks passed", .{});
 }
@@ -403,6 +508,10 @@ test "mismatched composefs digest fails with both values" {
     }));
     try std.testing.expect(std.mem.indexOf(u8, r.log.items, "1111111111111111111111111111111111111111111111111111111111111111") != null);
     try std.testing.expect(std.mem.indexOf(u8, r.log.items, computed) != null);
+    try std.testing.expectError(error.ComposefsDigestMissing, verifyComposefs(&r, .{
+        .embedded_cmdline = "console=ttyS0 quiet",
+        .computed = computed,
+    }));
 }
 
 test "matching composefs digest passes verification" {
@@ -414,6 +523,84 @@ test "matching composefs digest passes verification" {
 
     try verifyComposefs(&r, .{ .embedded_cmdline = embedded_cmdline, .computed = digest });
     try std.testing.expectEqual(@as(usize, 0), r.log.items.len);
+}
+
+fn checkFixtureDigests(cmdline: []const u8, v1: []const u8, v2: []const u8) !void {
+    var r = runner_mod.Runner.init(std.testing.allocator, std.testing.io, false);
+    defer r.deinit();
+    try verifyComposefs(&r, .{ .embedded_cmdline = cmdline, .computed = v1, .computed_v2 = v2 });
+}
+
+test "composefs matcher accepts bare v1 and v2 digests" {
+    const v1 = "a" ** 128;
+    const v2 = "b" ** 128;
+    try checkFixtureDigests(std.fmt.comptimePrint("console=ttyS0 composefs={s} quiet", .{v1}), v1, v2);
+    try checkFixtureDigests(std.fmt.comptimePrint("console=ttyS0 composefs={s} quiet", .{v2}), v1, v2);
+    try std.testing.expectError(error.ComposefsDigestMissing, checkFixtureDigests("console=ttyS0 quiet", v1, v2));
+}
+
+test "composefs matcher accepts labelled and ?-marked digests" {
+    const v1 = "a" ** 128;
+    const v2 = "b" ** 128;
+    try checkFixtureDigests(std.fmt.comptimePrint("composefs.digest=v1-sha512-12:{s}", .{v1}), v1, v2);
+    try checkFixtureDigests(std.fmt.comptimePrint("?composefs={s}", .{v2}), v1, v2);
+    try checkFixtureDigests(std.fmt.comptimePrint("composefs=?{s}", .{v2}), v1, v2);
+}
+
+test "composefs matcher rejects a mismatched value" {
+    const v1 = "a" ** 128;
+    const v2 = "b" ** 128;
+    try std.testing.expectError(
+        error.ComposefsDigestMismatch,
+        checkFixtureDigests(std.fmt.comptimePrint("composefs={s}", .{"c" ** 128}), v1, v2),
+    );
+}
+
+test "embedded composefs digest needs a matching EROFS image" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    const digest = "a" ** 128;
+    const image = std.fmt.comptimePrint("composefs/images/{s}", .{digest});
+    try tmp.dir.createDirPath(io, "composefs/images");
+    try tmp.dir.writeFile(io, .{ .sub_path = image, .data = "erofs" });
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    defer allocator.free(root);
+
+    const cmdline = std.fmt.comptimePrint("console=ttyS0 composefs.digest=v1-sha512-12:{s} quiet", .{digest});
+    try verifyComposefsImages(allocator, io, cmdline, root);
+
+    try std.testing.expectError(
+        error.ComposefsImageMissing,
+        verifyComposefsImages(allocator, io, std.fmt.comptimePrint("composefs={s}", .{"b" ** 128}), root),
+    );
+    // A 128-character token with a path separator is never a path component.
+    try std.testing.expectError(
+        error.ComposefsImageMissing,
+        verifyComposefsImages(allocator, io, std.fmt.comptimePrint("composefs={s}", .{"a" ** 125 ++ "/.."}), root),
+    );
+}
+
+test "raw UKI bytes with junk before the composefs argument are accepted" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    const digest = "a" ** 128;
+    const image = std.fmt.comptimePrint("composefs/images/{s}", .{digest});
+    try tmp.dir.createDirPath(io, "composefs/images");
+    try tmp.dir.writeFile(io, .{ .sub_path = image, .data = "erofs" });
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    defer allocator.free(root);
+
+    try verifyComposefsImages(allocator, io, "\x7fELF\x02\x01\x01\x00\x00\x99\x03composefs=" ++ digest ++ "\x00junk\x00", root);
+    try verifyComposefsImages(allocator, io, "\x01\x02composefs.digest=v1-sha512-12:" ++ digest ++ "\x00", root);
+    try checkFixtureDigests("\x99\x03composefs=" ++ digest ++ "\x00", digest, digest);
+    try std.testing.expectError(
+        error.ComposefsImageMissing,
+        verifyComposefsImages(allocator, io, "\x99\x03composefs=" ++ "a" ** 127 ++ "\x00", root),
+    );
 }
 
 test "PE section lookup matches .cmdline exactly and uses raw offsets" {
