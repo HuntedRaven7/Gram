@@ -68,7 +68,7 @@ test "dry-run plan never contains secrets" {
     try std.testing.expect(std.mem.indexOf(u8, r.log.items, "stdin: credential") != null);
 }
 
-test "Mjolnir dry-run has no kargs and persists the machine ID; Muramasa keeps its kargs" {
+test "Mjolnir dry-run has no kargs or state writes; Muramasa keeps its kargs and WiFi" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -76,13 +76,16 @@ test "Mjolnir dry-run has no kargs and persists the machine ID; Muramasa keeps i
 
     var c = config.defaults();
     c.disk = "/dev/vda";
+    c.ssid = "testnet";
+    c.psk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     const mjolnir = try plan.build(allocator, c, id);
     var mjolnir_run = runner.Runner.init(allocator, std.testing.io, true);
     defer mjolnir_run.deinit();
     try execute.execute(allocator, &mjolnir_run, mjolnir.actions, quiet);
     try std.testing.expect(std.mem.indexOf(u8, mjolnir_run.log.items, "--karg") == null);
-    try std.testing.expect(std.mem.indexOf(u8, mjolnir_run.log.items, "persist machine ID in target state partition") != null);
+    try std.testing.expect(std.mem.indexOf(u8, mjolnir_run.log.items, "persist machine ID in target state partition") == null);
+    try std.testing.expect(std.mem.indexOf(u8, mjolnir_run.log.items, "persist WiFi in target state partition") == null);
 
     config.applyProfile(&c, .muramasa);
     const muramasa = try plan.build(allocator, c, id);
@@ -91,6 +94,8 @@ test "Mjolnir dry-run has no kargs and persists the machine ID; Muramasa keeps i
     try execute.execute(allocator, &muramasa_run, muramasa.actions, quiet);
     try std.testing.expect(std.mem.indexOf(u8, muramasa_run.log.items, "--karg=quiet") != null);
     try std.testing.expect(std.mem.indexOf(u8, muramasa_run.log.items, try std.fmt.allocPrint(allocator, "--karg=systemd.machine_id={s}", .{id})) != null);
+    try std.testing.expect(std.mem.indexOf(u8, muramasa_run.log.items, "persist WiFi in target state partition") != null);
+    try std.testing.expect(std.mem.indexOf(u8, muramasa_run.log.items, "persist machine ID in target state partition") == null);
 }
 
 test "dry-run verifies each profile image signature before pulling" {
@@ -398,7 +403,7 @@ test "dry run stages supplied credentials when the rest are missing" {
     try std.testing.expect(std.mem.indexOf(u8, r.log.items, token) == null);
 }
 
-test "credential plan action stages names in log and keeps values out of argv and log" {
+test "Mjolnir does not persist staged credentials into state" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -413,26 +418,20 @@ test "credential plan action stages names in log and keeps values out of argv an
     } };
 
     const p = try plan.build(allocator, c, id);
-    var found = false;
     for (p.actions) |action| switch (action) {
         .command => |cmd| for (cmd.argv) |arg| {
             try std.testing.expect(std.mem.indexOf(u8, arg, token) == null);
         },
-        .persist_credentials => |pc| {
-            found = true;
-            try std.testing.expectEqual(@as(usize, 2), pc.values.len);
-            try std.testing.expectEqualStrings("MjolnirState", pc.state_label.?);
-        },
+        .persist_credentials => return error.TestUnexpectedResult,
         else => {},
     };
-    try std.testing.expect(found);
 
     var r = runner.Runner.init(allocator, std.testing.io, true);
     defer r.deinit();
     try execute.execute(allocator, &r, p.actions, quiet);
-    try std.testing.expect(std.mem.indexOf(u8, r.log.items, "persist Mjolnir credentials in target state partition") != null);
-    try std.testing.expect(std.mem.indexOf(u8, r.log.items, "mjolnir credential: role") != null);
-    try std.testing.expect(std.mem.indexOf(u8, r.log.items, "mjolnir credential: join-token") != null);
+    try std.testing.expect(std.mem.indexOf(u8, r.log.items, "persist Mjolnir credentials in target state partition") == null);
+    try std.testing.expect(std.mem.indexOf(u8, r.log.items, "role") == null);
+    try std.testing.expect(std.mem.indexOf(u8, r.log.items, "join-token") == null);
     try std.testing.expect(std.mem.indexOf(u8, r.log.items, token) == null);
 }
 
