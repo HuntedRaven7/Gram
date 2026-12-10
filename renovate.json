@@ -14,7 +14,8 @@
         "BASE_IMAGE=\"\\$\\{BASE_IMAGE:-[^\"@]+@(?<currentDigest>sha256:[a-f0-9]{64})\\}\""
       ],
       "depNameTemplate": "quay.io/fedora/fedora-bootc",
-      "datasourceTemplate": "docker"
+      "datasourceTemplate": "docker",
+      "currentValueTemplate": "43"
     },
     {
       "customType": "regex",
