@@ -67,8 +67,8 @@ else
   pass "target boot: no kernel panic or Call Trace"
 fi
 
-# Three units fail for reasons outside the target image's health. Each reason
-# is backed by the serial log from install run 46061703955:
+# Four units fail for reasons outside the target image's health. The first
+# three reasons are backed by the serial log from install run 46061703955:
 #   Repartition Root Disk: an older harness disk was 40G while repart wants
 #     41.9G; the allowlist stays for the synthetic log fixtures. The live
 #     harness now uses a 56G disk so this unit succeeds.
@@ -76,11 +76,14 @@ fi
 #     image; auditd itself starts and reports "Init complete".
 #   Wait for Network to be Online: the QEMU user-mode link never reaches
 #     "online" in this harness; no network is needed to verify the target.
+#   Grow Root File System: composefs root is not backed by a block device;
+#     repart already sized the partitions (boot log 48654192634).
 # Every other failed unit still fails the run.
 benign_units=(
   'Repartition Root Disk|repart needs 41.9G, harness disk is 40G; root mounts'
   'Load Audit Rules|augenrules needs /bin/sh, absent in this shell-free image'
   'Wait for Network to be Online|QEMU user-mode link never reports online; no network needed'
+  'Grow Root File System|composefs root is not backed by a block device; repart already sized the partitions'
 )
 
 failed_lines="$(grep -aEin '\[ *FAILED *\]|Failed to start' "$log2" || true)"

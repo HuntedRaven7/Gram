@@ -32,7 +32,7 @@ run_case() {
 run_case 'clean boot passes' 0 \
   'PASS: target boot: no failed systemd units' install-good.log boot-clean.log
 run_case 'benign units pass with warnings' 0 \
-  'WARN: skipping known-benign failed unit Wait for Network to be Online' install-good.log boot-benign-units.log
+  'WARN: skipping known-benign failed unit Grow Root File System' install-good.log boot-benign-units.log
 run_case 'wrong pinned digest fails' 1 \
   'FAIL: install log does not show pinned image' install-wrong-digest.log boot-benign-units.log
 run_case 'unexpected failed unit fails' 1 \
