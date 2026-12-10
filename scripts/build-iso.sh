@@ -6,7 +6,7 @@ BUILD="$ROOT/build/iso"
 OUT="$ROOT/dist"
 ARCH="${ARCH:-amd64}"
 ZIG="${ZIG:-zig}"
-BASE_IMAGE="${BASE_IMAGE:-quay.io/fedora/fedora-bootc@sha256:3bf6c4d64eb02c9ce8496badf62f63dcf2be6a59a46c6579fecd4cfabf1b23bb}"
+BASE_IMAGE="${BASE_IMAGE:-quay.io/fedora/fedora-bootc@sha256:ba4cc554293f3fb8846a0cbe469c85f434b2041d20ed49e9a2e38aec383491ae}"
 BOOT_EFI="$([ "$ARCH" = arm64 ] && echo BOOTAA64.EFI || echo BOOTX64.EFI)"
 
 for tool in "$ZIG" podman mformat mcopy mmd mksquashfs xorriso tar curl sha256sum; do
