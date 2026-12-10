@@ -224,6 +224,9 @@ pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []c
         "bootc",               "install",                 "to-disk",
         "--composefs-backend",
     });
+    if (p.run_repart) {
+        try bootc_args.append(allocator, "--run-repart");
+    }
     if (c.encrypt) {
         if (p.block_setup.argument()) |setup| {
             try bootc_args.appendSlice(allocator, &.{ "--block-setup", setup });
@@ -265,22 +268,7 @@ pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []c
         .trace = true,
     } });
 
-    if (p.id == .mjolnir) {
-        try actions.append(allocator, .{ .persist_machine_id = .{
-            .label = "persist machine ID in target state partition",
-            .machine_id = machine_id,
-            .state_label = p.state_label,
-        } });
-        if (c.staged_credentials.values.len != 0) {
-            try actions.append(allocator, .{ .persist_credentials = .{
-                .label = "persist Mjolnir credentials in target state partition",
-                .values = c.staged_credentials.values,
-                .state_label = p.state_label,
-            } });
-        }
-    }
-
-    if (c.ssid.len != 0) {
+    if (p.writes_state and c.ssid.len != 0) {
         try actions.append(allocator, .{ .persist_wifi = .{
             .label = "persist WiFi in target state partition",
             .ssid = c.ssid,
@@ -597,7 +585,7 @@ test "bootc install reuses the storage the pull populated" {
     try std.testing.expectEqualStrings(pull_runroot.?, install_runroot.?);
 }
 
-test "bootc install leaves state partition creation to first boot" {
+test "bootc install applies repart and leaves state sealing to first boot" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -634,9 +622,10 @@ test "bootc install leaves state partition creation to first boot" {
                     "install",
                     "to-disk",
                     "--composefs-backend",
+                    "--run-repart",
                     "--wipe",
                     "--filesystem",
-                    "ext4",
+                    "btrfs",
                     "--bootloader",
                     "systemd",
                     "/dev/vda",
@@ -687,9 +676,10 @@ test "block setup follows the profile when encryption is requested" {
                     "install",
                     "to-disk",
                     "--composefs-backend",
+                    "--run-repart",
                     "--wipe",
                     "--filesystem",
-                    "ext4",
+                    "btrfs",
                     "--bootloader",
                     "systemd",
                     "/dev/vda",

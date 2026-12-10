@@ -57,7 +57,7 @@ The RPM packages installed by `dnf` during the ISO build are not tracked. They f
 
 `full-install.yml` runs on push to `main`, pull requests, and manual triggers. It bakes `tests/ci-install.json` into the ISO, installs the pinned Mjolnir image onto a blank disk, reboots without the ISO, and checks the target serial login. The ISO build uses a shared composite action, and all third-party actions are pinned by commit SHA so Renovate can update them.
 
-`secureboot.yml` runs the same install, then boots the installed disk twice under OVMF and `swtpm` to check that a signed UKI update still unlocks the state volume and that an unknown-key UKI fails to unlock with a PCR policy failure. It uploads both serial logs. The enrolled OVMF variables and both UKI fixtures are published by the Mjolnir image repo, so the job is blocked until `SECUREBOOT_FIXTURE_BASE_URL` is set. See `docs/secureboot-swtpm.md` for the contract and the image-side TODO.
+`secureboot.yml` runs the same install, then boots the installed disk twice under OVMF and `swtpm` to check that a signed UKI update still unlocks the state volume and that an unknown-key UKI fails to unlock with a PCR policy failure. It uploads both serial logs. The enrolled OVMF variables and both UKI fixtures come from the stable `secureboot-fixtures-v1` release at `https://github.com/HuntedRaven7/Mjolnir/releases/download/secureboot-fixtures-v1`. See `docs/secureboot-swtpm.md` for the contract.
 
 `iso.yml` runs on `v*` tags and manual triggers. It uploads the ISO and `sha256sums.txt` as artifacts. On tags it publishes a GitHub release and a build provenance attestation for the ISO.
 
@@ -65,12 +65,12 @@ The RPM packages installed by `dnf` during the ISO build are not tracked. They f
 
 A profile owns the image reference, filesystem, bootloader, minimum disk size, kernel arguments, root encryption mode, and the expected state partition label.
 
-- `mjolnir` uses `ghcr.io/huntedraven7/mjolnir:testing`, ext4, systemd-boot, a signed UKI, and the `MjolnirState` partition. It adds the volatile-root kargs from the Mjolnir image.
+- `mjolnir` uses `ghcr.io/huntedraven7/mjolnir:testing`, btrfs, systemd-boot, a signed UKI, and the `MjolnirState` partition. It adds no kernel arguments; Mjolnir signs the whole cmdline in the UKI.
 - `muramasa` uses `ghcr.io/huntedraven7/muramasa:testing` and the same install mechanics. Its exact state layout is not published, so Gram accepts any partition with a label ending in `State` and warns when it finds none.
 
 The `encrypted` config key asks for encryption, and the profile decides how. Mjolnir's install never passes `--block-setup`. Its image enrolls the encrypted state key on first boot from the signed UKI's embedded PCR signatures and public key, so a signed UKI update keeps the key usable. Gram passes no PCR key. Muramasa installs its root with `--block-setup tpm2-luks` when encryption is requested.
 
-Both profiles call `podman run --privileged ... bootc install to-disk --composefs-backend --bootloader systemd --wipe`, with `--filesystem` taken from the profile. Mjolnir uses ext4 because its pinned image ships `mkfs.ext4` but no `mkfs.btrfs` and bootc runs mkfs inside the target image; Muramasa keeps btrfs. Gram leaves out `--run-repart`. The live ISO's systemd-repart cannot parse the target image's `Type=state` definition. The installed image creates its state partition on first boot with its own systemd-repart. Gram still verifies the ESP, the UKI, the systemd-boot loader, and the root filesystem before it reports success.
+Both profiles call `podman run --privileged ... bootc install to-disk --composefs-backend --bootloader systemd --wipe`. For Mjolnir, Gram passes `--filesystem btrfs` and `--run-repart` so the image layout reserves `MjolnirState`. Muramasa keeps its current install behavior. Gram passes no `--karg` for Mjolnir, because Mjolnir signs the whole cmdline in the UKI. Gram writes no WiFi, machine ID, or credentials into `MjolnirState` at install time. Mjolnir creates and seals the state key on first boot and populates state from systemd credentials. Gram still verifies the ESP, the UKI, the systemd-boot loader, and the root filesystem before it reports success.
 
 ## Headless mode
 
@@ -99,11 +99,11 @@ Install backend. Gram starts with `to-disk` behind a profile table. Upstream cal
 
 ISO build. Gram uses its own script rather than image-builder or Mjolnir's script. The live root is a full bootc export, so the binary, NetworkManager, firmware, and pull tools share one filesystem and the initramfs stays small.
 
-WiFi. Gram uses `nmcli` and a keyfile, as Mjolnir does. It writes the keyfile to the live root for the installer. When a state partition is already present at install time, Gram also writes the keyfile there. When no state partition is present, Gram warns and continues. WiFi and machine-ID persistence on the installed node come from first-boot provisioning in the target image. Gram fixes the machine ID with the `systemd.machine_id=` kernel argument. Neither setting depends on an install-time state-partition write.
+WiFi. Gram uses `nmcli` and a keyfile, as Mjolnir does. It writes the keyfile to the live root for the installer. For Muramasa, Gram also writes the keyfile to an existing state partition and warns when none is present. Mjolnir's first-boot units populate WiFi and machine ID from systemd credentials. Gram does not fix the machine ID with `systemd.machine_id=` for Mjolnir, because the signed UKI owns the cmdline.
 
 TUI. Zigzag supplies the program, key events, and rendering. The wizard keeps one owner per field and sends the same `Plan` to the headless backend.
 
-Mjolnir credentials. Provisioning mints a fresh join token and supplies it as a systemd credential. Gram persists the supplied values in installed state and does not call Varlink. See [docs/issue-8-credentials-design.md](docs/issue-8-credentials-design.md).
+Mjolnir credentials. Provisioning mints a fresh join token and supplies it as a systemd credential. Gram reads those credentials during install and does not write them into `MjolnirState`. Mjolnir's first-boot units consume them from `CREDENTIALS_DIRECTORY`. See [docs/issue-8-credentials-design.md](docs/issue-8-credentials-design.md).
 
 ## References
 
@@ -135,6 +135,6 @@ Zig, CI, and supply chain:
 
 ## Verification status
 
-Verified against the real artifact: unit tests pass, both dry-run goldens match, the ISO builds to `dist/gram-installer-amd64.iso`, QEMU boots it with OVMF, and `gram-installer.service` starts.
+Verified against the real artifact: unit tests pass, both dry-run goldens match, the ISO builds to `dist/gram-installer-amd64.iso`, QEMU boots it with OVMF, and `gram-installer.service` starts. The QEMU full install in `full-install.yml` installs the pinned Mjolnir image onto a blank disk, reboots without the ISO, and reaches the target serial login. The Secure Boot job also boots the installed disk under OVMF and `swtpm` to check the signed and unknown-key UKI cases.
 
-Not yet verified: a full install of a published target image, first-boot state-partition provisioning, the installed WiFi keyfile on real hardware, a real WiFi association, and interactive TUI input inside the ISO. The QEMU command in `vm-test.sh` is the base for the full install test.
+Not yet verified: the same install on real hardware, first-boot state provisioning and WiFi keyfile there, a real WiFi association, and interactive TUI input inside the ISO. The QEMU command in `vm-test.sh` is the base for hardware tests.

@@ -6,3 +6,4 @@
 [   94.374441] systemd[1]: Failed to start Repartition Root Disk.
 [   95.447907] systemd[1]: Failed to start Load Audit Rules.
 [  215.661259] systemd[1]: Failed to start Wait for Network to be Online.
+[  216.000000] systemd[1]: Failed to start Grow Root File System.
