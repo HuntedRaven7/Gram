@@ -1,6 +1,6 @@
 {
   "profile": "mjolnir",
-  "image": "ghcr.io/huntedraven7/mjolnir@sha256:4c4eff96be500698ad976d1332d32c17b19a9332d6c4251a6da20ab872aba062",
+  "image": "ghcr.io/huntedraven7/mjolnir@sha256:43ee6c1f2063371b5f3c6ace2f27a894c2e4a09d7a4cf19a4b004145e0b4fce5",
   "disk": "/dev/vda",
   "scratchDisk": "/dev/vdb",
   "hostname": "mjolnir-1",

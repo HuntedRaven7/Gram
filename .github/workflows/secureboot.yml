@@ -8,6 +8,7 @@ concurrency:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   secureboot-unlock:
@@ -19,6 +20,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
       - name: Build ISO with headless config
         uses: $/.github/actions/build-iso
         with:
