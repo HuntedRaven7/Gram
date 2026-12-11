@@ -403,36 +403,72 @@ test "dry run stages supplied credentials when the rest are missing" {
     try std.testing.expect(std.mem.indexOf(u8, r.log.items, token) == null);
 }
 
-test "Mjolnir does not persist staged credentials into state" {
+test "Mjolnir stages six credentials as encrypted ESP companions" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const token = "JOINTOKEN-MUST-NOT-APPEAR";
     const id = "00000000-0000-4000-8000-000000000000";
+    const supplied = allCredentials();
+    var values: [6]config.CredentialValue = undefined;
+    for (supplied, 0..) |credential, i| values[i] = .{
+        .name = credential.name,
+        .value = credential.value,
+    };
 
     var c = config.defaults();
     c.disk = "/dev/vda";
-    c.staged_credentials = .{ .values = &.{
-        .{ .name = "role", .value = "worker" },
-        .{ .name = "join-token", .value = token },
-    } };
+    c.staged_credentials = .{ .values = &values };
 
     const p = try plan.build(allocator, c, id);
-    for (p.actions) |action| switch (action) {
-        .command => |cmd| for (cmd.argv) |arg| {
-            try std.testing.expect(std.mem.indexOf(u8, arg, token) == null);
+    var staged: ?plan.StageCredentials = null;
+    var install_index: ?usize = null;
+    var stage_index: ?usize = null;
+    var verify_index: ?usize = null;
+    for (p.actions, 0..) |action, i| switch (action) {
+        .command => |cmd| {
+            if (std.mem.eql(u8, cmd.label, "bootc install to-disk")) install_index = i;
+            for (cmd.argv) |arg| {
+                for (supplied) |credential| try std.testing.expect(std.mem.indexOf(u8, arg, credential.value) == null);
+            }
         },
-        .persist_credentials => return error.TestUnexpectedResult,
+        .stage_credentials => |step| {
+            staged = step;
+            stage_index = i;
+        },
+        .verify => verify_index = i,
         else => {},
     };
+    try std.testing.expect(staged != null);
+    try std.testing.expect(install_index != null);
+    try std.testing.expect(stage_index != null);
+    try std.testing.expect(verify_index != null);
+    try std.testing.expect(install_index.? < stage_index.?);
+    try std.testing.expect(stage_index.? < verify_index.?);
+    try std.testing.expectEqualStrings(c.disk, staged.?.disk);
+    for (supplied, 0..) |credential, i| try std.testing.expectEqualStrings(credential.name, staged.?.values[i].name);
+    inline for (std.meta.fields(plan.Action)) |field| {
+        try std.testing.expect(!std.mem.eql(u8, field.name, "persist_credentials"));
+    }
+    var empty = c;
+    empty.staged_credentials = .{};
+    const empty_plan = try plan.build(allocator, empty, id);
+    for (empty_plan.actions) |action| {
+        try std.testing.expect(std.meta.activeTag(action) != .stage_credentials);
+    }
 
     var r = runner.Runner.init(allocator, std.testing.io, true);
     defer r.deinit();
     try execute.execute(allocator, &r, p.actions, quiet);
+    for (supplied) |credential| {
+        const command = try std.fmt.allocPrint(
+            allocator,
+            "[dry-run] systemd-creds encrypt --name={s} --with-key=tpm2 --tpm2-public-key=/run/gram-pcrpkey.pem /run/gram-credential-{s}.plaintext /mnt/gram-esp-credentials/loader/credentials/{s}.cred",
+            .{ credential.name, credential.name, credential.name },
+        );
+        try std.testing.expect(std.mem.indexOf(u8, r.log.items, command) != null);
+        try std.testing.expect(std.mem.indexOf(u8, r.log.items, credential.value) == null);
+    }
     try std.testing.expect(std.mem.indexOf(u8, r.log.items, "persist Mjolnir credentials in target state partition") == null);
-    try std.testing.expect(std.mem.indexOf(u8, r.log.items, "role") == null);
-    try std.testing.expect(std.mem.indexOf(u8, r.log.items, "join-token") == null);
-    try std.testing.expect(std.mem.indexOf(u8, r.log.items, token) == null);
 }
 
 test "Muramasa never reads or stages Mjolnir credentials" {
@@ -449,7 +485,7 @@ test "Muramasa never reads or stages Mjolnir credentials" {
     try std.testing.expectEqual(@as(usize, 0), muramasa.config.staged_credentials.values.len);
     const muramasa_plan = try plan.build(allocator, muramasa.config, "00000000-0000-4000-8000-000000000000");
     for (muramasa_plan.actions) |action| switch (action) {
-        .persist_credentials => return error.TestUnexpectedResult,
+        .stage_credentials => return error.TestUnexpectedResult,
         else => {},
     };
 
