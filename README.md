@@ -103,7 +103,7 @@ WiFi. Gram uses `nmcli` and a keyfile, as Mjolnir does. It writes the keyfile to
 
 TUI. Zigzag supplies the program, key events, and rendering. The wizard keeps one owner per field and sends the same `Plan` to the headless backend.
 
-Mjolnir credentials. Provisioning mints a fresh join token and supplies it as a systemd credential. Gram reads those credentials during install and does not write them into `MjolnirState`. Mjolnir's first-boot units consume them from `CREDENTIALS_DIRECTORY`. See [docs/issue-8-credentials-design.md](docs/issue-8-credentials-design.md).
+Mjolnir credentials. Provisioning mints a fresh join token and supplies it as a systemd credential. Gram reads those credentials during install, encrypts them with the installed UKI's TPM2 public key, and writes them as systemd-stub companion credentials under `/loader/credentials/` on the ESP. Mjolnir's first-boot units use `ImportCredential=` to put them in `$CREDENTIALS_DIRECTORY`. Gram does not call Varlink and writes no credential values into `MjolnirState`, argv, or logs. See [docs/issue-8-credentials-design.md](docs/issue-8-credentials-design.md).
 
 ## References
 

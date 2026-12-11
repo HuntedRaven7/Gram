@@ -32,10 +32,10 @@ pub const PersistMachineId = struct {
     state_label: ?[]const u8,
 };
 
-pub const PersistCredentials = struct {
+pub const StageCredentials = struct {
     label: []const u8,
     values: []const config_mod.CredentialValue,
-    state_label: ?[]const u8,
+    disk: []const u8,
 };
 
 pub const WipePartitions = struct {
@@ -55,7 +55,7 @@ pub const Action = union(enum) {
     write_file: WriteFile,
     persist_wifi: PersistWifi,
     persist_machine_id: PersistMachineId,
-    persist_credentials: PersistCredentials,
+    stage_credentials: StageCredentials,
     verify_signature: signature_mod.Verification,
     wipe_partitions: WipePartitions,
     verify: Verify,
@@ -267,6 +267,14 @@ pub fn build(allocator: std.mem.Allocator, c: config_mod.Config, machine_id: []c
         .argv = try dupeArgv(allocator, &.{ "umount", container_root }),
         .trace = true,
     } });
+
+    if (c.staged_credentials.values.len != 0) {
+        try actions.append(allocator, .{ .stage_credentials = .{
+            .label = "stage Mjolnir credentials on ESP",
+            .values = c.staged_credentials.values,
+            .disk = c.disk,
+        } });
+    }
 
     if (p.writes_state and c.ssid.len != 0) {
         try actions.append(allocator, .{ .persist_wifi = .{

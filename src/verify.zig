@@ -25,7 +25,7 @@ const composefs_digest_karg = "composefs.digest=";
 const composefs_images_dir = "/composefs/images";
 const mismatch_prefix = "composefs digest mismatch: embedded=";
 const uki_cmdline_prefix = "gram-verify: uki-cmdline=";
-const max_cmdline_bytes = 16 * 1024;
+const max_section_bytes = 16 * 1024;
 
 fn report(io: std.Io, comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
@@ -157,13 +157,15 @@ const PeSection = struct {
     size: u32,
 };
 
-/// Look up the .cmdline section in a PE section table. `table` starts at the
+/// Look up an 8-byte PE section name in a section table. `table` starts at the
 /// first 40-byte section header, after the PE signature and COFF header.
-fn findCmdlineSection(table: []const u8, count: u16) ?PeSection {
+fn findSection(table: []const u8, count: u16, name: []const u8) ?PeSection {
     if (table.len < @as(usize, count) * 40) return null;
+    var wanted: [8]u8 = .{0} ** 8;
+    @memcpy(wanted[0..name.len], name);
     for (0..count) |i| {
         const entry = table[i * 40 ..][0..40];
-        if (!std.mem.eql(u8, entry[0..8], ".cmdline")) continue;
+        if (!std.mem.eql(u8, entry[0..8], &wanted)) continue;
         return .{
             .offset = std.mem.readInt(u32, entry[20..24], .little),
             .size = std.mem.readInt(u32, entry[16..20], .little),
@@ -172,9 +174,10 @@ fn findCmdlineSection(table: []const u8, count: u16) ?PeSection {
     return null;
 }
 
-/// Read the plain-text .cmdline section of a signed UKI. Only the PE headers
-/// and that one section are read; the rest of the UKI is left untouched.
-fn readUkiCmdline(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]u8 {
+/// Read one named section of a signed UKI. Only the PE headers and that one
+/// section are read; the rest of the UKI is left untouched.
+pub fn readUkiSection(allocator: std.mem.Allocator, io: std.Io, path: []const u8, section_name: []const u8) ![]u8 {
+    if (section_name.len == 0 or section_name.len > 8) return error.InvalidSectionName;
     const file = try std.Io.Dir.cwd().openFile(io, path, .{});
     defer file.close(io);
 
@@ -193,16 +196,23 @@ fn readUkiCmdline(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![
     const table = try allocator.alloc(u8, table_len);
     defer allocator.free(table);
     if (try file.readPositionalAll(io, table, @as(u64, pe_at) + 24) != table_len) return error.InvalidUki;
-    const section = findCmdlineSection(table, count) orelse return error.MissingUkiCmdline;
-    if (section.size == 0 or section.size > max_cmdline_bytes) return error.InvalidUki;
+    const section = findSection(table, count, section_name) orelse return error.MissingUkiSection;
+    if (section.size == 0 or section.size > max_section_bytes) return error.InvalidUki;
 
     const raw = try allocator.alloc(u8, section.size);
     defer allocator.free(raw);
     if (try file.readPositionalAll(io, raw, section.offset) != raw.len) return error.InvalidUki;
     const end = std.mem.indexOfScalar(u8, raw, 0) orelse raw.len;
     const text = std.mem.trim(u8, raw[0..end], " \t\r\n");
-    if (text.len == 0) return error.MissingUkiCmdline;
+    if (text.len == 0) return error.MissingUkiSection;
     return allocator.dupe(u8, text);
+}
+
+fn readUkiCmdline(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]u8 {
+    return readUkiSection(allocator, io, path, ".cmdline") catch |err| switch (err) {
+        error.MissingUkiSection => error.MissingUkiCmdline,
+        else => err,
+    };
 }
 
 /// Best-effort diagnostic only. The .efi presence check above is authoritative,
@@ -603,40 +613,48 @@ test "raw UKI bytes with junk before the composefs argument are accepted" {
     );
 }
 
-test "PE section lookup matches .cmdline exactly and uses raw offsets" {
+test "PE section lookup matches names exactly and uses raw offsets" {
     var table: [40]u8 = [_]u8{0} ** 40;
     @memcpy(table[0..8], ".cmdlinX");
     std.mem.writeInt(u32, table[16..20], 0x80, .little);
     std.mem.writeInt(u32, table[20..24], 0x1000, .little);
-    try std.testing.expect(findCmdlineSection(&table, 1) == null);
+    try std.testing.expect(findSection(&table, 1, ".cmdline") == null);
 
     @memcpy(table[0..8], ".cmdline");
-    const section = findCmdlineSection(&table, 1).?;
+    const section = findSection(&table, 1, ".cmdline").?;
     try std.testing.expectEqual(@as(u32, 0x1000), section.offset);
     try std.testing.expectEqual(@as(u32, 0x80), section.size);
+    @memcpy(table[0..8], ".pcrpkey");
+    try std.testing.expect(findSection(&table, 1, ".pcrpkey").?.offset == 0x1000);
 }
 
-test "signed UKI cmdline comes from the PE .cmdline section" {
+test "signed UKI sections supply both the cmdline and the PCR public key" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var image: [0x1020]u8 = [_]u8{0} ** 0x1020;
+    var image: [0x1200]u8 = [_]u8{0} ** 0x1200;
     image[0] = 'M';
     image[1] = 'Z';
     std.mem.writeInt(u32, image[0x3c..][0..4], 0x80, .little);
     @memcpy(image[0x80..0x84], "PE\x00\x00");
-    std.mem.writeInt(u16, image[0x86..0x88], 1, .little);
+    std.mem.writeInt(u16, image[0x86..0x88], 2, .little);
 
-    const table = image[0x98..0xc0];
+    const table = image[0x98..0xe8];
     @memcpy(table[0..8], ".cmdline");
     std.mem.writeInt(u32, table[16..20], 0x20, .little);
     std.mem.writeInt(u32, table[20..24], 0x1000, .little);
+    @memcpy(table[40..48], ".pcrpkey");
+    std.mem.writeInt(u32, table[56..60], 0x80, .little);
+    std.mem.writeInt(u32, table[60..64], 0x1100, .little);
 
     const cmd = "console=ttyS0 composefs=abc123";
     @memcpy(image[0x1000 .. 0x1000 + cmd.len], cmd);
     image[0x1000 + cmd.len] = 0;
+    const pem = "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----";
+    @memcpy(image[0x1100 .. 0x1100 + pem.len], pem);
+    image[0x1100 + pem.len] = 0;
 
     try tmp.dir.writeFile(io, .{ .sub_path = "uki.efi", .data = &image });
     const path = try tempEspPath(allocator, &tmp, "uki.efi");
@@ -646,6 +664,12 @@ test "signed UKI cmdline comes from the PE .cmdline section" {
     defer allocator.free(cmdline);
     try std.testing.expectEqualStrings(cmd, cmdline);
     try std.testing.expectEqualStrings("abc123", parseComposefsDigest(cmdline).?);
+
+    const public_key = try readUkiSection(allocator, io, path, ".pcrpkey");
+    defer allocator.free(public_key);
+    try std.testing.expectEqualStrings(pem, public_key);
+    try std.testing.expectError(error.MissingUkiSection, readUkiSection(allocator, io, path, ".osrel"));
+    try std.testing.expectError(error.InvalidSectionName, readUkiSection(allocator, io, path, ".pcrpkey-extra"));
 }
 
 test "a UKI without a .cmdline section does not fail verification" {

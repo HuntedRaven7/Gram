@@ -5,6 +5,11 @@ const signature_mod = @import("signature.zig");
 const verify_mod = @import("verify.zig");
 
 const state_mount = "/mnt/gram-state";
+const esp_mount = "/mnt/gram-esp-credentials";
+const esp_label = "EFI-SYSTEM";
+const credentials_dir = esp_mount ++ "/loader/credentials";
+const uki_dir = esp_mount ++ "/EFI/Linux/bootc";
+const pcrpkey_file = "/run/gram-pcrpkey.pem";
 
 const Raw = struct {
     path: []const u8,
@@ -115,10 +120,92 @@ pub fn persistMachineId(allocator: std.mem.Allocator, r: *runner_mod.Runner, p: 
     try writeToState(allocator, r, "etc/machine-id", content, 0o444, p.state_label, "no state partition found, machine ID not persisted");
 }
 
-pub fn persistCredentials(allocator: std.mem.Allocator, r: *runner_mod.Runner, p: plan_mod.PersistCredentials) !void {
+fn findEsp(allocator: std.mem.Allocator, r: *runner_mod.Runner, disk: []const u8) !?[]const u8 {
+    const text = try r.output(&.{ "lsblk", "-J", "-o", "PATH,TYPE,FSTYPE,LABEL" });
+    defer allocator.free(text);
+    if (text.len == 0) return null;
+    const parsed = try std.json.parseFromSlice(Lsblk, allocator, text, .{
+        .ignore_unknown_fields = true,
+        .allocate = .alloc_always,
+    });
+    defer parsed.deinit();
+    var parts: std.ArrayListUnmanaged(Raw) = .empty;
+    defer parts.deinit(allocator);
+    for (parsed.value.blockdevices) |raw| try collectParts(allocator, raw, &parts);
+    for (parts.items) |part| {
+        const label = part.label orelse continue;
+        if (part.path.len <= disk.len or !std.mem.startsWith(u8, part.path, disk)) continue;
+        const next = part.path[disk.len];
+        if (!std.ascii.isDigit(next) and next != 'p') continue;
+        if (std.mem.eql(u8, label, esp_label)) return try allocator.dupe(u8, part.path);
+    }
+    return null;
+}
+
+fn firstUkiName(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !?[]u8 {
+    var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch return null) |entry| {
+        if (entry.kind != .file) continue;
+        if (std.mem.endsWith(u8, entry.name, ".efi") or std.mem.endsWith(u8, entry.name, ".EFI")) {
+            return try allocator.dupe(u8, entry.name);
+        }
+    }
+    return null;
+}
+
+fn encryptArgv(allocator: std.mem.Allocator, name: []const u8, plaintext: []const u8, destination: []const u8) ![]const []const u8 {
+    return allocator.dupe([]const u8, &.{
+        "systemd-creds",
+        "encrypt",
+        try std.fmt.allocPrint(allocator, "--name={s}", .{name}),
+        "--with-key=tpm2",
+        try std.fmt.allocPrint(allocator, "--tpm2-public-key={s}", .{pcrpkey_file}),
+        plaintext,
+        destination,
+    });
+}
+
+/// Stage the supplied credentials as TPM2-sealed systemd-stub companion
+/// credentials on the installed ESP. Plaintext lives only in /run and is
+/// deleted after each encryption. Neither the values nor their plaintext paths
+/// are used as log text.
+pub fn stageCredentials(allocator: std.mem.Allocator, r: *runner_mod.Runner, p: plan_mod.StageCredentials) !void {
+    if (r.dry_run) {
+        for (p.values) |value| {
+            const plaintext = try std.fmt.allocPrint(allocator, "/run/gram-credential-{s}.plaintext", .{value.name});
+            const destination = try std.fmt.allocPrint(allocator, "{s}/{s}.cred", .{ credentials_dir, value.name });
+            try r.run(try encryptArgv(allocator, value.name, plaintext, destination));
+        }
+        return;
+    }
+
+    const esp = (try findEsp(allocator, r, p.disk)) orelse return error.EspNotFound;
+    defer allocator.free(esp);
+
+    try std.Io.Dir.cwd().createDirPath(r.io, esp_mount);
+    defer std.Io.Dir.cwd().deleteDir(r.io, esp_mount) catch {};
+    try r.run(&.{ "mount", "-o", "rw", esp, esp_mount });
+    defer r.run(&.{ "umount", esp_mount }) catch {};
+
+    try std.Io.Dir.cwd().createDirPath(r.io, credentials_dir);
+    const uki_name = (try firstUkiName(allocator, r.io, uki_dir)) orelse return error.MissingUki;
+    defer allocator.free(uki_name);
+    const uki_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ uki_dir, uki_name });
+    const pcrpkey = try verify_mod.readUkiSection(allocator, r.io, uki_path, ".pcrpkey");
+    defer allocator.free(pcrpkey);
+    try writeFile(r, pcrpkey_file, pcrpkey, 0o600);
+    defer std.Io.Dir.cwd().deleteFile(r.io, pcrpkey_file) catch {};
+
     for (p.values) |value| {
-        const rel = try std.fmt.allocPrint(allocator, "etc/mjolnir/credentials/{s}", .{value.name});
-        try writeToState(allocator, r, rel, value.value, 0o600, p.state_label, "no state partition found, Mjolnir credentials not persisted");
+        const plaintext = try std.fmt.allocPrint(allocator, "/run/gram-credential-{s}.plaintext", .{value.name});
+        const destination = try std.fmt.allocPrint(allocator, "{s}/{s}.cred", .{ credentials_dir, value.name });
+        {
+            defer std.Io.Dir.cwd().deleteFile(r.io, plaintext) catch {};
+            try writeFile(r, plaintext, value.value, 0o600);
+            try r.run(try encryptArgv(allocator, value.name, plaintext, destination));
+        }
     }
 }
 
@@ -186,13 +273,13 @@ pub fn execute(allocator: std.mem.Allocator, r: *runner_mod.Runner, actions: []p
                 print(pm.label);
                 try persistMachineId(allocator, r, pm);
             },
-            .persist_credentials => |pc| {
-                try note(r, pc.label);
-                print(pc.label);
-                for (pc.values) |value| {
+            .stage_credentials => |sc| {
+                try note(r, sc.label);
+                print(sc.label);
+                for (sc.values) |value| {
                     try r.record(try std.fmt.allocPrint(allocator, "mjolnir credential: {s}\n", .{value.name}));
                 }
-                try persistCredentials(allocator, r, pc);
+                try stageCredentials(allocator, r, sc);
             },
             .verify_signature => |sig| {
                 try note(r, "verify image signature");
